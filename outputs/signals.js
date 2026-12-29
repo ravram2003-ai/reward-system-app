@@ -218,17 +218,6 @@
     }
   }
 
-  async function setOptIn(userId, value) {
-    var sb = getClient();
-    if (!sb || !userId) return { error: null };
-    try {
-      var res = await sb.from("profiles").update({ allow_motivation_when_behind: !!value }).eq("id", userId);
-      return { error: res.error || null };
-    } catch (e) {
-      return { error: { message: "Couldn't reach the server." } };
-    }
-  }
-
   // Writes only is_behind; behind_updated_at is stamped server-side (signals.sql).
   async function updateBehind(userId, behind) {
     var sb = getClient();
@@ -273,24 +262,30 @@
       return null;
     }
   }
-  async function saveWorldLayout(userId, layout) {
+  // A filtered UPDATE can succeed with zero rows. Verify exactly one self row
+  // was updated before reporting a successful save to the user.
+  async function saveProfileFields(userId, patch) {
     var sb = getClient();
     if (!sb || !userId) return { error: { message: "Not signed in." } };
     try {
-      var res = await sb.from("profiles").update({ world_layout: layout || null }).eq("id", userId);
+      var res = await sb.from("profiles").update(patch).eq("id", userId).select("id").single();
       return { error: res.error || null };
     } catch (e) {
-      return { error: { message: "Couldn't save your layout." } };
+      return { error: { message: "Couldn't reach the server." } };
     }
+  }
+
+  function saveWorldLayout(userId, layout) {
+    return saveProfileFields(userId, { world_layout: layout || null });
   }
 
   // Persist the editable profile basics to the DB (self-update is allowed by the
   // existing "profiles self update" RLS policy). This is what makes a user
   // findable by their chosen name/handle and applies their visibility choice.
   async function updateProfile(userId, fields) {
-    var sb = getClient();
-    if (!sb || !userId || !fields) return { error: null };
+    if (!fields) return { error: { message: "Missing profile details." } };
     var patch = {};
+    if (typeof fields.allow_motivation_when_behind === "boolean") patch.allow_motivation_when_behind = fields.allow_motivation_when_behind;
     if (typeof fields.display_name === "string") patch.display_name = fields.display_name;
     if (typeof fields.handle === "string") patch.handle = fields.handle;
     if (fields.visibility === "public" || fields.visibility === "private") patch.visibility = fields.visibility;
@@ -305,24 +300,12 @@
       patch.cover_url = fields.cover_url ? String(fields.cover_url) : null;
     }
     if (!Object.keys(patch).length) return { error: null };
-    try {
-      var res = await sb.from("profiles").update(patch).eq("id", userId);
-      return { error: res.error || null };
-    } catch (e) {
-      return { error: { message: "Couldn't reach the server." } };
-    }
+    return saveProfileFields(userId, patch);
   }
 
   // Mark first-run onboarding done so it never shows again for this account.
-  async function setOnboardingCompleted(userId) {
-    var sb = getClient();
-    if (!sb || !userId) return { error: null };
-    try {
-      var res = await sb.from("profiles").update({ onboarding_completed: true }).eq("id", userId);
-      return { error: res.error || null };
-    } catch (e) {
-      return { error: { message: "Couldn't reach the server." } };
-    }
+  function setOnboardingCompleted(userId) {
+    return saveProfileFields(userId, { onboarding_completed: true });
   }
 
   // Real user search via the SECURITY DEFINER RPC. Visibility, self-exclusion, and
@@ -983,21 +966,45 @@
     }
   }
 
-  // Fan a post out to one feed: target_type 'profile' (target_id = author) or 'community' (community id),
-  // with the per-target point rollup. RLS only lets the post's author insert, for a community they belong
-  // to or their own profile. Returns { error }.
-  async function addPostTarget(postId, targetType, targetId, points) {
+  function addPostTarget(postId, type, id, points) {
+    return addPostTargets(postId, [{ type, id, points }]);
+  }
+
+  // One insert for the whole community selection: a rejected membership
+  // must not leave half the audience with a copy of the post.
+  async function addPostTargets(postId, targets) {
     var sb = getClient();
-    if (!sb || !UUID_RE.test(String(postId)) || !UUID_RE.test(String(targetId))) return { error: { message: "Couldn't share that." } };
-    if (targetType !== "profile" && targetType !== "community") return { error: { message: "Bad target." } };
+    if (!sb || !UUID_RE.test(String(postId)) || !targets.length ||
+        targets.some(t => !UUID_RE.test(String(t.id)) || !["profile", "community"].includes(t.type))) {
+      return { error: { message: "Couldn't share that." } };
+    }
     try {
-      var res = await sb.from("post_targets").insert({
-        post_id: postId, target_type: targetType, target_id: targetId, points: Number(points) || 0
-      });
+      var res = await sb.from("post_targets").insert(targets.map(t => ({
+        post_id: postId, target_type: t.type, target_id: t.id, points: Number(t.points) || 0
+      })));
       return { error: res.error || null };
     } catch (e) {
       return { error: { message: "Couldn't reach the server." } };
     }
+  }
+
+  // Only the caption and photo go to these audiences. The existing share RPC
+  // creates a separate Feed thread, with an idempotent link to the group post.
+  async function publishToAudience(userId, caption, photoPath, groups, feed) {
+    if ((!groups.length && !feed) || (!String(caption || "").trim() && !photoPath)) {
+      return { error: { message: "Choose an audience and add a caption or photo." } };
+    }
+    const created = await createPost(userId, caption, photoPath, [], true);
+    if (created.error || !created.post?.id) return { error: created.error || { message: "Couldn't create post." } };
+    const id = created.post.id;
+    const targets = groups.length ? groups.map(g => ({ type: "community", id: g.id, points: g.points }))
+      : [{ type: "profile", id: userId }];
+    const linked = await addPostTargets(id, targets);
+    if (linked.error) return { error: linked.error };
+    if (!groups.length) return { feedId: id };
+    if (!feed) return { groupPostId: id };
+    const shared = await shareToFeed(id, caption, photoPath || null, null);
+    return { groupPostId: id, feedId: shared.id || null };
   }
 
   // Delete one of MY posts (cascades post_targets, likes, comments, and the linked community_entries
@@ -1274,15 +1281,20 @@
       var ids = [];
       (mine.data || []).forEach(function (r) { if (ids.indexOf(r.community_id) === -1) ids.push(r.community_id); });
       if (!ids.length) return empty;
-      var cRes = await sb.from("communities").select("*").in("id", ids);
-      var eRes = await sb.from("community_entries").select("*").in("community_id", ids);
-      var membersByCommunity = {};
-      for (var i = 0; i < ids.length; i++) {
-        var mr = await sb.rpc("get_community_members", { cid: ids[i] });
-        membersByCommunity[ids[i]] = mr.error ? [] : (mr.data || []);
-      }
+      var [cRes, eRes] = await Promise.all([
+        sb.from("communities").select("*").in("id", ids),
+        sb.from("community_entries").select("*").in("community_id", ids)
+      ]);
       if (cRes.error) return Object.assign({}, empty, { error: cRes.error });
       if (eRes.error) return Object.assign({}, empty, { error: eRes.error });
+      var membersByCommunity = {};
+      // Bound concurrent roster requests, especially on accounts with many worlds.
+      for (var i = 0; i < ids.length; i += 4) {
+        await Promise.all(ids.slice(i, i + 4).map(async function (cid) {
+          var mr = await sb.rpc("get_community_members", { cid: cid });
+          membersByCommunity[cid] = mr.error ? [] : (mr.data || []);
+        }));
+      }
       return {
         communities: cRes.data || [],
         membersByCommunity: membersByCommunity,
@@ -1542,18 +1554,28 @@
   // surfaced for copying. All four RPCs are SECURITY DEFINER and public-only by RLS
   // (supabase/public-systems.sql); the anon key can never read them.
 
-  // Mirror the caller's CURRENT set of public systems (upsert + prune in one call).
-  // list = [{ client_id, title, category, description, payload }]. {error} on completion.
-  async function syncPublicSystems(list) {
+  // RLS allows writes only for the owner. Never replace another device's list.
+  async function syncPublicSystem(userId, id, payload) {
     var sb = getClient();
-    if (!sb) return { error: null };
+    if (!sb || !userId || !id) return { error: { message: "Missing owner or system." } };
     try {
-      var res = await sb.rpc("sync_public_systems", { systems: Array.isArray(list) ? list : [] });
+      var table = sb.from("public_systems");
+      var res = payload ? await table.upsert({
+        owner_user: userId,
+        client_system_id: String(id),
+        title: String(payload.title || "Reward system").slice(0, 120),
+        category: String(payload.category || "").slice(0, 80),
+        description: String(payload.description || "").slice(0, 600),
+        payload: payload,
+        updated_at: new Date().toISOString()
+      }, { onConflict: "owner_user,client_system_id" })
+        : await table.delete().eq("owner_user", userId).eq("client_system_id", String(id));
       return { error: res.error || null };
     } catch (e) {
       return { error: e };
     }
   }
+
 
   // Title/category/description search across public profiles' public systems (excludes
   // self + blocked). Rows: { id, owner_user, owner_name, owner_handle, title, category,
@@ -2068,7 +2090,6 @@
     fetchInbox: fetchInbox,
     markRead: markRead,
     markAllRead: markAllRead,
-    setOptIn: setOptIn,
     updateBehind: updateBehind,
     getMyFlags: getMyFlags,
     getWorldLayout: getWorldLayout,
@@ -2082,7 +2103,7 @@
     findCommunityByCode: findCommunityByCode,
     searchCommunities: searchCommunities,
     popularCommunities: popularCommunities,
-    syncPublicSystems: syncPublicSystems,
+    syncPublicSystem: syncPublicSystem,
     searchPublicSystems: searchPublicSystems,
     popularPublicSystems: popularPublicSystems,
     incrementPublicSystemCopy: incrementPublicSystemCopy,
@@ -2133,6 +2154,7 @@
     deleteProfilePostComment: deleteProfilePostComment,
     createPost: createPost,
     addPostTarget: addPostTarget,
+    publishToAudience: publishToAudience,
     deletePost: deletePost,
     fetchCommunityPosts: fetchCommunityPosts,
     fetchFollowedPostsV2: fetchFollowedPostsV2,

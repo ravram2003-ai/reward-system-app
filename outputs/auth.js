@@ -34,7 +34,7 @@
 
   function setAuthBusy(busy) {
     const form = document.getElementById("authForm");
-    if (form) Array.from(form.querySelectorAll("button, input")).forEach((node) => { node.disabled = !!busy; });
+    if (form) Array.from(form.closest(".auth-hero-actions").querySelectorAll("button, input")).forEach((node) => { node.disabled = !!busy; });
   }
 
   // ── Not configured → local mode (app keeps working without accounts) ──────
@@ -81,13 +81,17 @@
     }
   }
 
+  let revision = 0;
+  let activeUser;
   async function publishSession(session) {
+    const ticket = ++revision;
     const user = session && session.user ? session.user : null;
     if (!user) {
       emit("signed-out");
       return;
     }
     const row = await loadProfileRow(user.id);
+    if (revision !== ticket) return;
     emit("signed-in", {
       user: { id: user.id, email: user.email },
       profile: helpers.deriveProfileFromUser(user, row)
@@ -149,106 +153,143 @@
     getClient: () => supabase
   };
 
-  // React to all future auth changes (sign in / out / token refresh).
-  supabase.auth.onAuthStateChange((_event, session) => { publishSession(session); });
-
-  // Restore an existing session on load.
-  const { data: sessionData } = await supabase.auth.getSession();
-  await publishSession(sessionData && sessionData.session ? sessionData.session : null);
-
-  // ── Auth form wiring (sign in / sign up toggle) ───────────────────────────
+  // INITIAL_SESSION and SIGNED_IN can describe the same session. Run one
+  // profile read per account and never race a recovery link into the workspace.
   whenReady(function () {
-    const form = document.getElementById("authForm");
-    const emailInput = document.getElementById("authEmail");
-    const passwordInput = document.getElementById("authPassword");
-    const toggle = document.getElementById("authToggle");
-    const submit = document.getElementById("authSubmit");
-    const heading = document.getElementById("authHeading");
-    const signOutButton = document.getElementById("signOutButton");
-    const providers = document.getElementById("authProviders");
-    const emailButton = document.getElementById("authEmailButton");
-    const backButton = document.getElementById("authBackButton");
-    let mode = "signin"; // or 'signup'
+    const byId = (id) => document.getElementById(id);
+    const form = byId("authForm");
+    const email = byId("authEmail");
+    const password = byId("authPassword");
+    const toggle = byId("authToggle");
+    const reveal = byId("authReveal");
+    const submit = byId("authSubmit");
+    const notice = byId("authNotice");
+    const providers = byId("authProviders");
+    const copy = {
+      signin: ["Welcome back", "Sign in to pick up where you left off.", "Sign in", "New to Pointwell?", "Create an account"],
+      signup: ["Create an account", "Track your goals on your own or with friends.", "Create account", "Already a member?", "Sign in"],
+      forgot: ["Reset password", "Enter your email and we’ll send you a reset link.", "Send reset link", "", "Back to sign in"],
+      reset: ["New password", "Choose a new password for your account.", "Save password", "", "Cancel and sign out"]
+    };
+    let mode = "signin";
+    let recovering = new URLSearchParams(location.hash.slice(1)).get("type") === "recovery";
+    let signupEnabled = true;
+    let busy = false;
 
-    function applyMode() {
-      if (heading) heading.textContent = mode === "signup" ? "Create your account" : "Welcome back";
-      if (submit) submit.textContent = mode === "signup" ? "Create account" : "Sign in";
-      // innerHTML (static strings, no user input) so the "Create an account"/"Sign in" part
-      // keeps its accent styling from the hero's .auth-toggle-link span.
-      if (toggle) toggle.innerHTML = mode === "signup"
-        ? 'Have an account? <span>Sign in</span>'
-        : 'New here? <span>Create an account</span>';
+    function syncOptions() {
+      providers.hidden = !["signin", "signup"].includes(mode) || !providers.querySelector("button:not([hidden])");
+      toggle.hidden = mode === "signin" && !signupEnabled;
+    }
+    function showPassword(visible) {
+      password.type = visible ? "text" : "password";
+      reveal.setAttribute("aria-pressed", String(visible));
+      reveal.setAttribute("aria-label", visible ? "Hide password" : "Show password");
+    }
+    function show(next, message) {
+      mode = next;
+      const [title, hint, action, prompt, link] = copy[mode];
+      byId("authHeading").textContent = title;
+      byId("authHint").textContent = hint;
+      submit.textContent = action;
+      toggle.innerHTML = prompt + ' <span>' + link + '</span>';
+      byId("authForgot").hidden = mode !== "signin";
+      byId("authEmailRow").hidden = mode === "reset";
+      byId("authPasswordRow").hidden = mode === "forgot";
+      email.required = mode !== "reset";
+      password.required = mode !== "forgot";
+      password.autocomplete = mode === "signin" ? "current-password" : "new-password";
+      password.minLength = mode === "signin" ? 0 : 6;
+      password.placeholder = mode === "signin" ? "Enter your password" : "At least 6 characters";
+      password.value = "";
+      showPassword(false);
       setAuthError("");
+      notice.hidden = !message;
+      notice.textContent = message || "";
+      syncOptions();
     }
+    show(mode);
+    submit.disabled = false;
+    fetch(config.url + "/auth/v1/settings", { headers: { apikey: config.anonKey } })
+      .then((res) => res.ok ? res.json() : null)
+      .then((settings) => {
+        if (!settings) return;
+        byId("authAppleButton").hidden = !settings.external?.apple;
+        byId("authGoogleButton").hidden = !settings.external?.google;
+        signupEnabled = !settings.disable_signup;
+        if (!signupEnabled && mode === "signup") show("signin", "New accounts are currently paused.");
+        syncOptions();
+      }).catch(() => {}); // Email stays available even if provider discovery is offline.
 
-    // Sign-in-FIRST: the provider buttons lead; the email form is revealed on demand and
-    // defaults to sign-in. The toggle ("Create an account") is the ONLY path to sign-up.
-    function showEmailForm(signup) {
-      mode = signup ? "signup" : "signin";
-      if (providers) providers.hidden = true;
-      if (form) form.hidden = false;
-      applyMode();
-      if (emailInput) { try { emailInput.focus(); } catch (e) { /* focus is best-effort */ } }
-    }
-    function showProviders() {
-      mode = "signin";
-      if (form) form.hidden = true;
-      if (providers) providers.hidden = false;
-      applyMode();
-      // The back button lives inside the (now hidden) form, so focus would fall to <body>;
-      // move it to the first provider control instead.
-      if (emailButton) { try { emailButton.focus(); } catch (e) { /* focus is best-effort */ } }
-    }
-
-    if (emailButton) emailButton.addEventListener("click", function () { showEmailForm(false); });
-    if (backButton) backButton.addEventListener("click", function () { showProviders(); });
-
-    // Sign-out is same-tab (no reload), so reset the hero to its providers-lead, sign-in
-    // default — otherwise a returning/next user on a shared device would land on whatever
-    // sub-state (e.g. the sign-up form) the previous session left behind.
-    document.addEventListener("pointwell:auth", function (e) {
-      if (e && e.detail && e.detail.status === "signed-out") showProviders();
-    });
-
-    if (toggle) toggle.addEventListener("click", function () {
-      // From the provider view (form hidden) the toggle opens the email form straight into
-      // sign-up; once the form is showing it just flips sign-in <-> sign-up.
-      if (form && form.hidden) { showEmailForm(true); return; }
-      mode = mode === "signup" ? "signin" : "signup";
-      applyMode();
-    });
-    applyMode();
-
-    if (form) form.addEventListener("submit", async function (event) {
-      event.preventDefault();
-      setAuthError("");
-      const email = (emailInput && emailInput.value || "").trim();
-      const password = passwordInput && passwordInput.value || "";
-      if (!email || !password) { setAuthError("Enter your email and password."); return; }
-      setAuthBusy(true);
-      try {
-        if (mode === "signup") {
-          const result = await window.PointwellAuth.signUp(email, password);
-          if (result.error) { setAuthError(result.error.message); return; }
-          if (result.needsConfirmation) {
-            mode = "signin";
-            applyMode();
-            setAuthError("Account created — check your email to confirm, then sign in.");
-            return;
-          }
-          // confirmed signups sign in automatically via onAuthStateChange
-        } else {
-          const result = await window.PointwellAuth.signIn(email, password);
-          if (result.error) { setAuthError(result.error.message); return; }
+    supabase.auth.onAuthStateChange((event, session) => {
+      if (event === "PASSWORD_RECOVERY") recovering = true;
+      if (recovering && session) {
+        if (mode !== "reset") {
+          revision++;
+          emit("recovery");
+          show("reset");
         }
+        return;
+      }
+      const uid = session?.user?.id || null;
+      if (uid === activeUser && !recovering) return;
+      activeUser = uid;
+      if (!uid) {
+        recovering = false;
+        if (event === "SIGNED_OUT") { form.reset(); show("signin"); }
+      }
+      // Defer Supabase reads until its auth notification lock has been released.
+      const ticket = ++revision;
+      setTimeout(() => { if (revision === ticket) publishSession(session); }, 0);
+    });
+
+    reveal.addEventListener("click", () => showPassword(password.type === "password"));
+    byId("authForgot").addEventListener("click", () => { show("forgot"); email.focus(); });
+    toggle.addEventListener("click", async () => {
+      if (mode === "reset") {
+        const { error } = await supabase.auth.signOut({ scope: "local" });
+        if (error) setAuthError(error.message);
+        return;
+      }
+      show(mode === "signin" ? "signup" : "signin");
+      email.focus();
+    });
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (busy) return;
+      const address = email.value.trim();
+      busy = true;
+      setAuthBusy(true);
+      setAuthError("");
+      notice.hidden = true;
+      submit.textContent = "Please wait…";
+      try {
+        if (mode === "forgot") {
+          const { error } = await supabase.auth.resetPasswordForEmail(address, { redirectTo: location.origin + location.pathname });
+          if (error) throw error;
+          show("signin", "If there’s an account for that email, a reset link is on its way.");
+        } else if (mode === "reset") {
+          const { error } = await supabase.auth.updateUser({ password: password.value });
+          if (error) throw error;
+          recovering = false;
+          const { data } = await supabase.auth.getSession();
+          activeUser = data.session?.user?.id;
+          show("signin", "Password saved.");
+          await publishSession(data.session);
+        } else {
+          const method = mode === "signup" ? "signUp" : "signIn";
+          const result = await window.PointwellAuth[method](address, password.value);
+          if (result.error) throw result.error;
+          password.value = "";
+          if (result.needsConfirmation) show("signin", "Check your email to confirm your account, then sign in.");
+        }
+      } catch (error) {
+        setAuthError(error.message || "Couldn’t connect. Please try again.");
       } finally {
+        busy = false;
         setAuthBusy(false);
-        if (passwordInput) passwordInput.value = "";
+        submit.textContent = copy[mode][2];
       }
     });
-
-    if (signOutButton) signOutButton.addEventListener("click", async function () {
-      await window.PointwellAuth.signOut();
-    });
+    byId("signOutButton").addEventListener("click", () => window.PointwellAuth.signOut());
   });
 })();

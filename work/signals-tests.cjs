@@ -73,4 +73,89 @@ const behindFacts = insight.computeInsightFacts({ total: 2, target: 10, entryCou
 assert(insight.isBehind(behindFacts) === true, "predicate agrees with behind facts");
 assert(insight.generateInsightText(behindFacts).indexOf("below your usual pace") !== -1, "sentence reflects behind");
 
-console.log("Signals + behind-predicate tests passed");
+async function checkScopedWrites() {
+  const { deepStrictEqual } = require("node:assert");
+  const calls = [];
+  const query = {
+    from(table) { calls.push(["from", table]); return this; },
+    upsert(row, opts) { calls.push(["upsert", row, opts]); return this; },
+    delete() { calls.push(["delete"]); return this; },
+    eq(key, value) { calls.push(["eq", key, value]); return this; },
+    update(row) { calls.push(["update", row]); return this; },
+    select(key) { calls.push(["select", key]); return this; },
+    single() { return { error: { message: "No matching row" } }; }
+  };
+  assert((await signals.updateProfile(ME, { visibility: "private" })).error, "signed out save fails");
+  globalThis.PointwellAuth = { getClient: () => query };
+  try {
+    const payload = { title: "Run club", rules: [] };
+    const saved = await signals.syncPublicSystem(ME, "run", payload);
+    assert(!saved.error, "one public system saved");
+    deepStrictEqual(calls[0], ["from", "public_systems"]);
+    const [method, row, options] = calls[1];
+    deepStrictEqual([method, row.owner_user, row.client_system_id, row.payload, options.onConflict],
+      ["upsert", ME, "run", payload, "owner_user,client_system_id"]);
+    assertEqual(calls.length, 2, "no bulk pruning");
+    calls.length = 0;
+    await signals.syncPublicSystem(ME, "run", null);
+    deepStrictEqual(calls, [["from", "public_systems"], ["delete"], ["eq", "owner_user", ME], ["eq", "client_system_id", "run"]]);
+    calls.length = 0;
+    const privacy = { visibility: "private", allow_motivation_when_behind: false };
+    const result = await signals.updateProfile(ME, { ...privacy, id: PEER });
+    deepStrictEqual(calls, [["from", "profiles"], ["update", privacy], ["eq", "id", ME], ["select", "id"]]);
+    assertEqual(result.error.message, "No matching row", "unconfirmed profile change fails visibly");
+  } finally {
+    delete globalThis.PointwellAuth;
+  }
+}
+
+async function checkPostAudience() {
+  const { deepStrictEqual } = require("node:assert");
+  const [user, group, other, post, copy] = [1, 2, 3, 4, 5].map(n => "00000000-0000-0000-0000-00000000000" + n);
+  const calls = [];
+  let rejectTargets = false, rejectCopy = false;
+  const client = {
+    from(table) {
+      return { insert(row) {
+        calls.push([table, row]);
+        if (table === "posts") return { select: () => ({ single: () => ({ data: { id: post } }) }) };
+        return rejectTargets ? { error: { message: "Not a member" } } : {};
+      } };
+    },
+    rpc(name, args) {
+      calls.push([name, args]);
+      return rejectCopy ? { error: { message: "Offline" } } : { data: copy };
+    }
+  };
+  const groups = [{ id: group }, { id: other }];
+  globalThis.PointwellAuth = { getClient: () => client };
+  try {
+    assert((await signals.publishToAudience(user, " ", null, groups, true)).error, "stat alone cannot post");
+    assert((await signals.publishToAudience(user, "Hello", null, [], false)).error, "no implicit audience");
+    deepStrictEqual(calls, []);
+    deepStrictEqual(await signals.publishToAudience(user, "Hello", null, [], true), { feedId: post });
+    deepStrictEqual(calls, [
+      ["posts", { author_user: user, caption: "Hello", photo_path: null, activity: [], is_shared: true }],
+      ["post_targets", [{ post_id: post, target_type: "profile", target_id: user, points: 0 }]]
+    ]);
+    calls.length = 0;
+    deepStrictEqual(await signals.publishToAudience(user, "", "photo", groups, false), { groupPostId: post });
+    deepStrictEqual(calls.slice(1), [["post_targets", groups.map(g => ({
+      post_id: post, target_type: "community", target_id: g.id, points: 0
+    }))]]);
+    calls.length = 0;
+    deepStrictEqual(await signals.publishToAudience(user, "Hi", null, groups, true), { groupPostId: post, feedId: copy });
+    deepStrictEqual(calls[2], ["share_to_feed", { p_src: post, p_caption: "Hi", p_photo_path: null, p_snapshot: null }]);
+    rejectCopy = true;
+    deepStrictEqual(await signals.publishToAudience(user, "Hi", null, groups, true), { groupPostId: post, feedId: null });
+    calls.length = 0;
+    rejectTargets = true;
+    assert((await signals.publishToAudience(user, "Hi", null, groups, true)).error, "rejected audience");
+    assertEqual(calls.length, 2, "never post to Feed after failed group selection");
+  } finally {
+    delete globalThis.PointwellAuth;
+  }
+}
+
+checkScopedWrites().then(checkPostAudience).then(() => console.log("Signals, scoped saves, post audiences and behind-predicate tests passed"))
+  .catch((error) => { console.error(error); process.exitCode = 1; });

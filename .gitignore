@@ -52,3 +52,7 @@ work/*.err.log
 # Local browser automation helpers with machine-specific paths
 work/smoke-test.cjs
 work/quick-check.cjs
+
+# Personal documents that live in the repo folder but must never be pushed
+Robert_Avram_CV.pdf
+Robert_Avram_Resume.pdf

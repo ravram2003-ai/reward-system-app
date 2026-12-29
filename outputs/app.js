@@ -290,7 +290,10 @@
     publicCommunities: []
   };
 
-  let state = loadState();
+  // Keep the old device-only save intact. A configured app first restores the
+  // session, then loads only the workspace owned by that account.
+  const usesAccounts = window.PointwellAuthHelpers?.isSupabaseConfigured(window.POINTWELL_SUPABASE || {});
+  let state = usesAccounts ? structuredClone(seedState) : loadState();
   let addEntryDraft = { ruleId: "", amount: 0 };
   let aiPrefilledComposer = false; // AI Quick Log mapped one entry → composer is pre-filled
   let composerSourceTag = ""; // when set (a wearable provider id), the next posted entry
@@ -305,7 +308,6 @@
   let postComposerParsing = false;
   let postComposerPublishing = false;
   let postComposerAddOpen = false; // is the manual "+ add activity" picker expanded?
-  let postComposerAltOpen = false; // is the "+ Post to another world" (non-matching) picker expanded?
   // Pending profile-picture change on the Profile page: a chosen-but-unsaved file +
   // local preview, or a flag to clear the saved picture. Applied on "Save profile".
   let profileAvatarDraft = { file: null, previewUrl: "", remove: false };
@@ -437,7 +439,7 @@
     cacheElements();
     bindEvents();
     surfaceOAuthRedirectError();
-    render();
+    if (!usesAccounts) render();
     startDateRolloverWatcher();
     startHeaderHeightWatcher();
     initAuthGate();
@@ -479,6 +481,9 @@
       headerHeightRaf = requestAnimationFrame(() => { headerHeightRaf = 0; measureChrome(); });
     };
     measureChrome();
+    window.matchMedia("(min-width: 1051px)").addEventListener("change", (event) => {
+      if (event.matches && !document.body.matches(".auth-locked,.onboarding-locked")) renderSidebarModules();
+    });
     window.addEventListener("resize", schedule);
     window.addEventListener("orientationchange", schedule);
     window.addEventListener("load", measureChrome);
@@ -511,19 +516,39 @@
   // auth.js (the Supabase module) owns sign-in/up/out and emits `pointwell:auth`
   // events. Here we only react: gate the app behind the auth screen when Supabase
   // is configured, and bind the authenticated identity onto the local "me" user.
+  let authRetryTimer;
   function initAuthGate() {
     const config = window.POINTWELL_SUPABASE || {};
     const helpers = window.PointwellAuthHelpers;
     authConfigured = !!(helpers && helpers.isSupabaseConfigured(config));
     document.addEventListener("pointwell:auth", handleAuthEvent);
-    if (authConfigured) showAuthScreen();
+    if (authConfigured) {
+      showAuthScreen();
+      const retry = document.getElementById("authRetry");
+      retry.addEventListener("click", () => window.location.reload());
+      authRetryTimer = setTimeout(() => { retry.hidden = false; }, 8000);
+    }
     // Apply any auth state that resolved before this listener attached.
     if (window.__pointwellAuthState) handleAuthEvent({ detail: window.__pointwellAuthState });
   }
 
   function handleAuthEvent(event) {
     const detail = (event && event.detail) || {};
+    clearTimeout(authRetryTimer);
+    document.body.classList.remove("auth-pending");
     if (detail.status === "signed-in") {
+      if (state.account && state.account.userId !== detail.user.id) {
+        showAuthScreen();
+        window.location.reload();
+        return;
+      }
+      if (!state.account) {
+        state = loadState(detail.user.id);
+        loadRecentSearches(detail.user.id);
+        resetSavedBuildSubpage();
+        state.activeView = "dashboard";
+        state.profileListMode = null;
+      }
       applyAccountIdentity(detail.user || {}, detail.profile);
       if (els.signOutButton) els.signOutButton.hidden = false;
       if (els.profileSignOutButton) els.profileSignOutButton.hidden = false;
@@ -531,6 +556,7 @@
       initSignals().catch(() => {});
       initWearables();
     } else if (detail.status === "signed-out") {
+      const wasSignedIn = !!state.account;
       state.account = null;
       // Don't let one account's opt-in linger in localStorage on a shared device.
       state.profile.allowMotivation = false;
@@ -541,10 +567,24 @@
       // Clear onboarding session state so a DIFFERENT brand-new account signing in
       // next (same tab, no reload) is evaluated for onboarding cleanly.
       resetOnboardingSession();
-      saveState();
       if (authConfigured) showAuthScreen();
-    } else {
-      // "unconfigured" or "error" → local mode, app stays usable
+      // Dispose of open dialogs, cached profiles, and in-flight account work.
+      if (wasSignedIn) window.location.reload();
+    } else if (detail.status === "error" || detail.status === "recovery") {
+      showAuthScreen();
+      if (detail.status === "error") {
+        const message = document.getElementById("authError");
+        message.textContent = detail.message;
+        message.hidden = false;
+        const retry = document.getElementById("authSubmit");
+        retry.disabled = false;
+        retry.type = "button";
+        retry.textContent = "Retry connection";
+        retry.onclick = () => window.location.reload();
+        document.getElementById("authToggle").hidden = true;
+        document.getElementById("authForgot").hidden = true;
+      }
+    } else if (detail.status === "unconfigured") {
       state.account = null;
       if (els.signOutButton) els.signOutButton.hidden = true;
       if (els.profileSignOutButton) els.profileSignOutButton.hidden = true;
@@ -598,6 +638,7 @@
     if (els.authScreen) els.authScreen.hidden = true;
     document.body.classList.remove("auth-locked");
     syncHeaderHeight();
+    syncNavHighlightPosition(true);
   }
 
   // Sign-in-first hero: "Continue with Apple/Google" are UNIFIED sign-in-or-create buttons.
@@ -714,7 +755,10 @@
 
   function renderOnboarding() {
     if (!els.onboardingBody) return;
-    els.onboardingBody.innerHTML = onboardingScreenMarkup();
+    const step = onboardingStep;
+    els.onboardingBody.innerHTML = `<div class="pw-steps" aria-label="Step ${step} of 4">
+      ${[1,2,3,4].map(n => `<i class="${n <= step ? "filled" : ""}"></i>`).join("")}
+      <span>${step} / 4</span></div>` + onboardingScreenMarkup();
   }
 
   function resetOnboardingAnswers() {
@@ -775,32 +819,17 @@
     return onboardingExplainMarkup(skip);
   }
 
-  // Screen 1 — welcome hero. Rows fade/slide up in sequence on open (staggered ~80ms via
-  // per-row animation-delay); the logo floats and the CTA glows. All motion is disabled under
-  // prefers-reduced-motion (see styles.css). Behavior unchanged: Get started → profile, Skip.
-  function onboardingExplainMarkup() {
-    return `
-      <div class="onboard-screen onboard-welcome onboard-scroll">
-        <div class="pwrow onboard-brand" style="animation-delay:.04s">
-          <div class="onboard-logo" aria-hidden="true">P</div>
-          <p class="eyebrow">Welcome to Pointwell</p>
-        </div>
-        <h2 class="pwrow" style="animation-delay:.12s">Chase your goals — <span class="onboard-accent">together.</span></h2>
-        <p class="pwrow onboard-sub" style="animation-delay:.2s">Build a system, check in daily, and let your community keep you showing up.</p>
-        <div class="pwrow onboard-step" style="animation-delay:.28s"><span class="onboard-step-num" aria-hidden="true">1</span><span>Build a reward system for your goals</span></div>
-        <div class="pwrow onboard-step" style="animation-delay:.36s"><span class="onboard-step-num" aria-hidden="true">2</span><span>Log your check-in each day</span></div>
-        <div class="pwrow onboard-feat" style="animation-delay:.44s">
-          <div class="onboard-feat-head">
-            <span class="onboard-feat-avatars" aria-hidden="true"><span class="onboard-av onboard-av-a"></span><span class="onboard-av onboard-av-b"></span><span class="onboard-av onboard-av-c"></span></span>
-            <span class="onboard-feat-tag">Your crew shows up with you</span>
-          </div>
-          <p class="onboard-feat-line"><strong>Stay accountable</strong> — everyone sees who logged today.</p>
-          <p class="onboard-feat-line"><strong>Get hyped</strong> — cheer, compete, climb the leaderboard. 🔥</p>
-        </div>
-        <button class="primary-button onboard-cta-glow" type="button" data-onboard="to-profile">Get started</button>
-        <button class="ghost-button small onboard-skip pwrow" type="button" data-onboard="skip" style="animation-delay:.58s">Skip for now</button>
-      </div>`;
+  function onboardingExplainMarkup(skip) {
+    return `<div class="onboard-screen onboard-welcome onboard-scroll">
+      <div class="pw-welcome"><div class="pw-brand"><i aria-hidden="true"></i>Pointwell</div></div>
+      <h2>Small steps <span class="onboard-accent">add up.</span></h2>
+      <p class="onboard-sub">Pick a habit, give it points and check in each day. Start solo or invite friends to join you.</p>
+      <div class="pw-example"><span>${svgIcon("check", "icon-sm")} Take a morning walk</span><b>+5 pts</b></div>
+      <button class="primary-button" type="button" data-onboard="to-profile">Set up my profile</button>
+      ${skip}
+    </div>`;
   }
+
 
   // Screen 2 — create profile: avatar (reuses uploadAvatar/avatar_url), display name,
   // @handle with a live availability check, and a Public/Private visibility picker.
@@ -992,7 +1021,7 @@
         showToast("That handle's taken — try another");
         return;
       }
-      await saveOnboardingProfile(normalized);
+      if (!await saveOnboardingProfile(normalized) || !onboardingActive) return;
       onboardingStep = 3;
       renderOnboarding();
     } finally {
@@ -1001,32 +1030,35 @@
   }
 
   // Mirror saveProfile's write path: upload the avatar (if picked) to the avatars bucket,
-  // then updateProfile(display_name, handle, visibility, avatar_url?). Avatar/save are
-  // best-effort — onboarding proceeds even if the network write fails.
+  // then wait for the profile update before acknowledging the privacy choice.
   async function saveOnboardingProfile(normalizedHandle) {
     const name = String(onboardingProfileName || "").trim() || onboardingPrefillName() || "Member";
     const privacy = onboardingProfilePrivacy === "private" ? "private" : "public";
-    state.profile.name = name;
-    state.profile.handle = normalizedHandle;
-    state.profile.privacy = privacy;
     const profilePatch = { display_name: name, handle: normalizedHandle, visibility: privacy };
     const uid = state.account && state.account.userId;
     if (onboardingAvatarDraft.file && signalsReady() && uid && window.PointwellSignals && typeof window.PointwellSignals.uploadAvatar === "function") {
       const up = await Promise.resolve(window.PointwellSignals.uploadAvatar(onboardingAvatarDraft.file, uid)).catch(() => ({ error: { message: "upload failed" } }));
       if (up && !up.error && up.url) {
-        state.profile.avatarUrl = up.url;
         profilePatch.avatar_url = up.url;
       } else {
         showToast("Couldn't upload the photo — saved without it");
       }
     }
     if (signalsReady() && uid && window.PointwellSignals && typeof window.PointwellSignals.updateProfile === "function") {
-      Promise.resolve(window.PointwellSignals.updateProfile(uid, profilePatch)).catch(() => {});
+      const result = await window.PointwellSignals.updateProfile(uid, profilePatch);
+      if (result.error) {
+        showToast("Profile and privacy not saved. Check your connection and try again.");
+        return false;
+      }
     }
+    state.profile.name = name;
+    state.profile.handle = normalizedHandle;
+    state.profile.privacy = privacy;
+    if (profilePatch.avatar_url) state.profile.avatarUrl = profilePatch.avatar_url;
     // Keep system ownership labels in sync with the new display name (saveProfile parity).
     state.systems.forEach((system) => { if (system.ownerId === "me") system.ownerName = name; });
     saveState();
-    syncMyPublicSystems(); // a public profile chosen here publishes any public systems
+    return true;
   }
 
   function onboardingInterestChipMarkup(item, niche) {
@@ -1039,7 +1071,7 @@
     return `<button class="signal-preset-chip onboard-chip is-selected onboard-chip-custom" type="button" data-onboard="interest-remove" data-interest="${escapeHtml(item.key)}" aria-pressed="true" aria-label="Remove ${escapeHtml(item.label)}">${escapeHtml(item.label)}<span class="onboard-chip-x" aria-hidden="true">×</span></button>`;
   }
 
-  // Screen 2 — get to know you: interests (incl. add-your-own), level, stay-on-track,
+  // Screen 3 — get to know you: interests (incl. add-your-own), level, stay-on-track,
   // and an optional free-text note. Every choice is a tap; nothing is required.
   function onboardingInterestsMarkup(skip) {
     const customItems = onboardingInterests.filter((item) => item.custom);
@@ -1088,7 +1120,7 @@
       </div>`;
   }
 
-  // Screen 3 — AI picks for you: a tailored personal system, public systems to copy,
+  // Screen 4 — AI picks for you: a tailored personal system, public systems to copy,
   // and communities to join. Empty sections stay calm instead of blank.
   function onboardingPicksMarkup(skip) {
     return `
@@ -1105,13 +1137,13 @@
             ? `<p class="onboard-sub">Looking for communities…</p>`
             : onboardingCommunityMatches.length
               ? `<div class="onboard-result-list">${onboardingCommunityMatches.map(onboardingCommunityRow).join("")}</div>`
-              : `<p class="empty-state onboard-empty">Nothing here yet — you're early.</p>`}
+              : `<p class="onboard-sub">No public groups available right now. You can invite friends from Build.</p>`}
         </section>
         <section class="onboard-section">
           <p class="onboard-group-label">Public systems you can copy</p>
           ${onboardingPublicMatches.length
             ? `<div class="onboard-result-list">${onboardingPublicMatches.map(onboardingPublicSystemRow).join("")}</div>`
-            : `<p class="empty-state onboard-empty">Nothing here yet — you're early.</p>`}
+            : `<p class="onboard-sub">No public templates available. You can edit your own goals in Build.</p>`}
         </section>
         ${onboardingStay.includes("friends") ? `<section class="onboard-section">
           <p class="onboard-group-label">Find your friends</p>
@@ -1120,8 +1152,7 @@
           <div class="onboard-result-list" id="onboardPeopleResults">${renderPeopleSection(onboardingPeopleQuery)}</div>
         </section>` : ""}
         <div class="onboard-actions">
-          <button class="primary-button" type="button" data-onboard="done">${onboardingDraft && !onboardingAddedSystemId ? "Add &amp; go to my worlds" : "Go to my worlds"}</button>
-          ${onboardingDraft && !onboardingAddedSystemId ? `<button class="ghost-button" type="button" data-onboard="done-skip">Skip the system for now</button>` : ""}
+          <button class="primary-button" type="button" data-onboard="done"${onboardingGenerating ? " disabled" : ""}>${onboardingDraft && !onboardingAddedSystemId ? "Add goal and open Today" : "Open Today"}</button>
           ${skip}
         </div>
       </div>`;
@@ -1227,7 +1258,6 @@
       if (onboardingDraft && !onboardingAddedSystemId) onboardingAddAiSystem();
       state.activeView = "dashboard"; finishOnboarding(); return;
     }
-    if (action === "done-skip") { state.activeView = "dashboard"; finishOnboarding(); return; }
   }
 
   // Pressing Enter in the "add your own" field adds it as a removable interest chip.
@@ -1534,9 +1564,13 @@
     document.body.classList.remove("onboarding-locked");
     // Persist the completed flag so onboarding never shows again for this account.
     if (signalsReady()) {
-      Promise.resolve(window.PointwellSignals.setOnboardingCompleted(state.account.userId)).catch(() => {});
+      window.PointwellSignals.setOnboardingCompleted(state.account.userId).then((result) => {
+        if (result.error) showToast("Couldn’t save setup progress. You might see these steps again.");
+      });
     }
-    if (opts.landing === "communities") state.activeView = "dashboard"; // worlds live on Today now
+    if (opts.landing === "communities") state.activeView = "dashboard";
+    if (!state.systems.length && state.communities.length) setWorldsSegment("community");
+    syncHeaderHeight();
     if (!opts.skipRender) { saveState(); render(); }
   }
 
@@ -1556,7 +1590,11 @@
     // Token refresh re-fires "signed-in" for the same user; don't re-subscribe.
     const alreadySubscribed = unsubscribeInbox && currentInboxUid === uid;
     // Sync the opt-in from server truth (what RLS reads), then reflect it in the UI.
-    const flags = await window.PointwellSignals.getMyFlags(uid);
+    const [flags, layout] = await Promise.all([
+      window.PointwellSignals.getMyFlags(uid),
+      window.PointwellSignals.getWorldLayout(uid)
+    ]);
+    if (state.account?.userId !== uid) return;
     if (flags && typeof flags.allow_motivation_when_behind === "boolean") {
       state.profile.allowMotivation = flags.allow_motivation_when_behind;
       if (els.allowMotivationInput) els.allowMotivationInput.checked = state.profile.allowMotivation;
@@ -1576,16 +1614,20 @@
     }
     // Worlds layout is server truth so the arrangement follows the user across devices.
     // A null result (no saved layout yet, or the migration hasn't been run) keeps the local one.
-    if (window.PointwellSignals && typeof window.PointwellSignals.getWorldLayout === "function") {
-      try {
-        const layout = await window.PointwellSignals.getWorldLayout(uid);
-        // A change made on this device in the last few seconds (a segment toggle, a drag) is newer
-        // than this copy and is already on its way up — applying the server copy would undo it.
-        const localIsNewer = Date.now() - worldLayoutLocalAt < 10000;
-        if (layout && typeof layout === "object" && !localIsNewer) { state.worldLayout = layout; saveState(); renderWorldGrid(); }
-      } catch (e) { /* keep the local layout */ }
+    if (layout && typeof layout === "object" && !worldLayoutLocalAt) {
+      state.worldLayout = layout;
+      if (layout.sizes && typeof layout.sizes === "object") {
+        worldLayout().sizes = Object.fromEntries(Object.entries(layout.sizes).filter(([, size]) => WORLD_SIZES.includes(size)));
+      }
     }
-    await refreshInbox();
+    saveState();
+    renderChrome();
+    if (state.activeView === "dashboard") renderWorldGrid();
+    const inbox = refreshInbox();
+    const systems = loadPublicSystemsFromDb();
+    const communities = loadCommunitiesFromDb();
+    await inbox;
+    if (state.account?.userId !== uid) return;
     pushMyBehindStatus();
     if (!alreadySubscribed) {
       if (unsubscribeInbox) { try { unsubscribeInbox(); } catch (e) { /* ignore */ } }
@@ -1598,12 +1640,11 @@
       }
       currentInboxUid = uid;
     }
-    // Publish my public systems for others to copy, and load theirs into local state.
-    syncMyPublicSystems();
-    state.publicSystems = await loadPublicSystemsFromDb();
-    // Load the user's shared communities (one DB row each) into local state, then
-    // act on any ?join= invite link that brought them here.
-    await loadCommunitiesFromDb();
+    // Loading a partial or empty workspace must never prune published systems.
+    const [publicSystems] = await Promise.all([systems, communities]);
+    if (state.account?.userId !== uid) return;
+    state.publicSystems = publicSystems;
+    if (state.activeView === "systems") renderBuildSearchResults();
     await resolvePendingJoin();
     // Communities are loaded now → safe to compute yesterday's leaderboard standing for the recap.
     Promise.resolve(maybeShowDailyRecap()).catch(() => {});
@@ -1777,6 +1818,8 @@
     if (els.chatsMarkAllButton) els.chatsMarkAllButton.hidden = chatsUnread === 0;
     // The friends-view "Add friend" button also surfaces the pending friend-request count.
     if (els.friendsAddBadge) { els.friendsAddBadge.textContent = fmt(friendReqCount); els.friendsAddBadge.hidden = friendReqCount === 0; }
+    els.headerFriendsBadge.textContent = fmt(friendReqCount);
+    els.headerFriendsBadge.hidden = !friendReqCount;
     renderOwnerRequests(ready);
     renderFriendRequests(ready);
     renderChats(ready);
@@ -2252,7 +2295,7 @@
     const requests = groups.filter((g) => g.isRequest);
     els.chatsList.innerHTML = main.length
       ? main.map(renderChatRow).join("")
-      : `<div class="chats-empty">No chats yet. Messages, kudos, and motivation from friends show up here.</div>`;
+      : `<div class="chats-empty pw-blank">${svgIcon("users")}<strong>No conversations yet</strong>Start a message to a friend or add someone new.</div>`;
     renderMessageRequests(true, requests);
   }
 
@@ -2929,6 +2972,10 @@
     const ids = [
       "wearablePrompt",
       "profileAvatar",
+      "headerFriendsButton",
+      "headerFriendsBadge",
+      "headerProfileButton",
+      "manageFriends",
       "todayLabel",
       "dashboardView",
       "addEntryView",
@@ -3350,6 +3397,7 @@
       "customize-top-card": els.customizeTopCardView,
       "customize-charts": els.customizeChartsView,
       systems: els.systemsView,
+      communities: els.communitiesView,
       feed: els.feedView,
       search: els.searchView,
       "create-community": els.createCommunityView,
@@ -3367,11 +3415,17 @@
   }
 
   function bindEvents() {
+    els.headerProfileButton.addEventListener("click", openMyProfile);
+    els.manageFriends.addEventListener("click", openFriends);
+    els.headerFriendsButton.addEventListener("click", () => {
+      state.activeView = "people";
+      saveState();
+      render();
+      window.scrollTo(0, 0);
+    });
     els.tabs.forEach((tab) => {
       tab.addEventListener("click", () => {
-        // The Profile tab opens the existing own-profile self-view (loads the overview),
-        // so it can't just set activeView directly like the other tabs.
-        if (tab.dataset.view === "profile-page") { openMyProfile(); return; }
+        worldBackView = "";
         state.activeView = tab.dataset.view;
         if (state.activeView === "systems") {
           state.systemEditorOpen = false;
@@ -3384,10 +3438,21 @@
           scrollSystemsListToTop();
         }
         // Feed reads community data; refresh it on open.
-        if (state.activeView === "feed") loadCommunitiesFromDb();
+        window.scrollTo(0, 0);
+        if (["feed", "communities"].includes(state.activeView) && !communityRefreshPending) loadCommunitiesFromDb();
       });
     });
 
+    const newPost = document.getElementById("feedNewPost");
+    newPost.insertAdjacentHTML("afterbegin", svgIcon("edit", "icon-sm"));
+    newPost.addEventListener("click", () => openPostComposer({ feed: true }));
+    document.getElementById("worldNewPost").addEventListener("click", () => {
+      const community = getSelectedCommunity();
+      if (community) openPostComposer({
+        communityId: community.id,
+        draft: activityDraft.communityId === community.id && (activityDraft.text || activityDraft.photo) ? activityDraft : null
+      });
+    });
     if (els.feedTabs) els.feedTabs.addEventListener("click", onFeedTabClick);
 
     // The "+" FAB is the single entry point for logging (creating systems/communities
@@ -3563,7 +3628,11 @@
       els.systemVisibilityInput
     ].forEach((input) => {
       input.addEventListener("input", updateSelectedSystemFromForm);
-      input.addEventListener("change", updateSelectedSystemFromForm);
+      input.addEventListener("change", () => {
+        updateSelectedSystemFromForm();
+        const system = getSelectedSystem();
+        if (system && (input === els.systemVisibilityInput || system.visibility === "public")) syncPublicSystem(system.id);
+      });
     });
 
     els.ruleForm.addEventListener("submit", saveRuleFromForm);
@@ -3782,6 +3851,7 @@
     if (cancel) cancel.addEventListener("click", () => { const b = document.getElementById("backFromProfileEditButton"); if (b) b.click(); else { state.activeView = "profile-page"; saveState(); render(); } });
   })();
   document.addEventListener("keydown", (e) => {
+    if (document.body.matches(".auth-locked,.onboarding-locked") || document.querySelector("dialog[open]")) return;
     const t = e.target;
     const typing = t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable);
     if ((e.metaKey || e.ctrlKey) && String(e.key).toLowerCase() === "k") {
@@ -3791,7 +3861,7 @@
     if (e.key === "/") { e.preventDefault(); openAddEntryPage(); return; }
     if (e.key === "n") { e.preventDefault(); openPostComposer(); return; }
     if (/^[1-4]$/.test(e.key)) {
-      // The four VIEW tabs in nav order (Worlds · Feed · People · Profile); the "+" is not a view.
+      // The four view tabs in nav order. The "+" is an action.
       const tabs = document.querySelectorAll(".nav-tabs .nav-tab[data-view]");
       const tab = tabs[Number(e.key) - 1];
       if (tab) { e.preventDefault(); tab.click(); }
@@ -3809,7 +3879,7 @@
       const ms = streakMilestoneInfo(streak);
       const streakHtml = ctx ? `<div class="sb-module"><h4>Streak</h4><div class="sb-streak">${svgIcon("flame", "icon-sm")}<div><strong class="num">${escapeHtml(String(streak))}-day streak</strong><span>${ms.next ? escapeHtml(String(ms.daysTo)) + " days to milestone" : "100-day legend"}</span></div></div></div>` : "";
       // Today's schedule: the primary world's rules with done state.
-      const world = (state.communities || [])[0] || null;
+      const world = getSelectedCommunity() || state.communities[0];
       let schedHtml = "";
       if (world && world.system && Array.isArray(world.system.rules) && world.system.rules.length) {
         const vals = communityValuesForMember(world.id, "me", getTodayKey());
@@ -3821,16 +3891,16 @@
           const detail = goal > 0 ? ` · <span class="num">${formatCount(cur)} / ${formatCount(goal)}</span>` : "";
           return `<div class="sb-check${done ? " done" : ""}"><span class="cbox">${done ? svgIcon("check", "icon-xs") : ""}</span><span>${escapeHtml(rule.label || "Rule")}${detail}</span></div>`;
         }).join("");
-        schedHtml = `<div class="sb-module"><h4>Today's schedule</h4>${rows}</div>`;
+        schedHtml = `<div class="sb-module"><h4>Today · ${escapeHtml(world.name)}</h4>${rows}</div>`;
       }
       // Mini leaderboard: this week's top members of the primary community.
       let lbHtml = "";
       if (world && Array.isArray(world.members) && world.members.length > 1) {
-        const rows = world.members.slice(0, 5).map((m) => ({
-          m, pts: roundScore(communityTotalAcrossDates(world, m.id === "me" ? "me" : (m.userId || m.id)))
+        const rows = world.members.map((m) => ({
+          m, pts: roundScore(weeklyCommunityTotal(world, m.id))
         })).sort((a, b) => b.pts - a.pts).slice(0, 3).map(({ m, pts }) =>
           `<div class="lb-row">${renderAvatar({ name: m.name, color: m.color, avatarUrl: m.avatarUrl, useNameColor: true, className: "lb-avatar" })}<span>${escapeHtml(m.id === "me" ? "You" : (m.name || "Member"))}</span><b class="num">${escapeHtml(String(pts))}</b></div>`).join("");
-        lbHtml = rows ? `<div class="sb-module"><h4>This week</h4>${rows}</div>` : "";
+        lbHtml = rows ? `<div class="sb-module"><h4>This week · ${escapeHtml(world.name)}</h4>${rows}</div>` : "";
       }
       const html = streakHtml + schedHtml + lbHtml;
       mount.innerHTML = html;
@@ -3868,18 +3938,19 @@
       // A sheet entry left behind by a navigation that closed the sheet silently is consumed by
       // the new screen, so Back never lands on a dead duplicate of Worlds.
       const orphanSheet = !!(st && ((st.sheet === "wt-checkin" && !worldsSheet) || (st.sheet === "share" && !shareSheet)));
-      if (!st || !st.pw || orphanSheet) window.history.replaceState({ pw: snap }, "");
+      if (!st || !st.pw || orphanSheet || st.pw.view === "post-composer") window.history.replaceState({ pw: snap }, "");
       else window.history.pushState({ pw: snap }, "");
     } catch (e) { /* a sandboxed host can refuse; the on-screen Back still works */ }
   }
   window.addEventListener("popstate", (e) => {
+    if (document.body.matches(".auth-locked,.onboarding-locked")) return;
     // Hardware Back with the check-in sheet open closes the sheet (its own history entry).
     if (worldsSheet) closeWorldsCheckinSheet({ fromPop: true });
     if (shareSheet) closeShareSheet({ fromPop: true });
     const snap = e.state && e.state.pw;
     if (!snap || !snap.view) return;
     navHistorySuppress = true;
-    state.activeView = snap.view;
+    state.activeView = snap.view === "post-composer" && !postComposer ? "dashboard" : snap.view;
     if (snap.communityId) state.selectedCommunityId = snap.communityId;
     if (snap.systemId) state.detailSystemId = snap.systemId;
     if (snap.profileUserId) state.profileUserId = snap.profileUserId;
@@ -3898,43 +3969,50 @@
     renderChrome();
     syncNavHistory();
     renderActiveView();
-    renderDashboard();
-    renderPostComposer();
-    renderSystems();
-    renderDiscover();
-    renderFeed();
-    renderCommunities();
-    renderCreateCommunity();
-    renderCommunitySettings();
-    renderCommunityMemberActivity();
-    renderFindCommunities();
-    renderFriends();
-    renderPeople();
-    renderFriendActivity();
-    renderProfilePage();
-    renderProfile();
+    const view = state.activeView;
+    if (["dashboard", "add-entry", "customize-top-card", "customize-charts"].includes(view)) renderDashboard();
+    else if (window.matchMedia("(min-width: 1051px)").matches) renderSidebarModules();
+    // Background refreshes must not erase the caret or keyboard mid-entry.
+    if (!els.postComposerMount.contains(document.activeElement)) renderPostComposer();
+    if (view === "systems") renderSystems();
+    if (view === "feed") renderFeed();
+    if (view === "communities") renderCommunities();
+    if (view === "community-detail") renderCommunityDetail();
+    if (view === "create-community") renderCreateCommunity();
+    if (view === "community-settings") renderCommunitySettings();
+    if (view === "community-member-activity") renderCommunityMemberActivity();
+    if (view === "find-communities") renderFindCommunities();
+    if (view === "friends") renderFriends();
+    if (view === "people") renderPeople();
+    if (view === "friend-activity") renderFriendActivity();
+    if (view === "profile-page") renderProfilePage();
+    if (view === "profile" && !els.profileView.contains(document.activeElement)) renderProfile();
+    if (view === "search") renderHeaderSearchResults();
     renderNotifications();
     renderCoachLauncher();
     renderWearablePrompt();
     pushMyBehindStatus();
     // Load signed-URL thumbnails for any entry photos rendered this pass (the helper
     // skips ones already loaded; Storage policy decides if each is actually viewable).
-    bindEntryPhotos(document);
-    paintWorldPostThumbs(document);
+    bindEntryPhotos(els.views[view]);
+    paintWorldPostThumbs(els.views[view]);
   }
 
   function renderChrome() {
-    if (!els.views[state.activeView]) state.activeView = "dashboard"; // invalid restored view → land on the default (Worlds)
+    if (!els.views[state.activeView] || (state.activeView === "post-composer" && !postComposer)) state.activeView = "dashboard";
     syncWorldsEditPill();   // the top-right Edit pill only appears on Worlds
     const ownProfileActive = state.activeView === "profile"
       || (state.activeView === "profile-page" && !!(state.account && String(state.profileUserId) === String(state.account.userId)));
+    els.headerProfileButton.classList.toggle("is-active", ownProfileActive);
+    els.headerFriendsButton.classList.toggle("is-active", ["people", "friends", "friend-activity"].includes(state.activeView));
+    let primary = state.activeView;
+    if (primary === "post-composer") primary = postComposer?.returnView || "dashboard";
+    if (["add-entry", "customize-top-card", "customize-charts"].includes(primary)) primary = "dashboard";
+    if (primary === "find-communities") primary = "communities";
+    if (primary === "create-community") primary = "systems";
+    if (primary.startsWith("community-")) primary = worldBackView || "dashboard";
     els.tabs.forEach((tab) => {
-      const isActive = tab.dataset.view === "profile-page"
-        // The Profile tab is active only for YOUR OWN profile/settings — not when viewing
-        // someone else's profile-page (opened from the feed/leaderboard).
-        ? ownProfileActive
-        : (tab.dataset.view === state.activeView
-          || ((state.activeView === "add-entry" || state.activeView === "post-composer" || state.activeView === "customize-top-card" || state.activeView === "customize-charts") && tab.dataset.view === "dashboard"));
+      const isActive = tab.dataset.view === primary;
       tab.classList.toggle("active", isActive);
       tab.setAttribute("aria-current", isActive ? "page" : "false");
     });
@@ -3996,7 +4074,8 @@
     const icon = tab.querySelector(".tab-icon, .tab-avatar");
     const className = {
       feed: "nav-animate-feed",
-      dashboard: "nav-animate-worlds",
+      dashboard: "nav-animate-feed",
+      communities: "nav-animate-worlds",
       systems: "nav-animate-build",
       "profile-page": "nav-animate-profile"
     }[tab.dataset.view];
@@ -4297,32 +4376,44 @@
       caption: "",
       file: null,
       previewUrl: "",
-      isShared: false,  // DEFAULT = off. "Also share to Feed" ON adds the profile target (a public thread).
-      parsed: false,
-      parsedCaption: "",
+      isShared: false,
+      postOnly: false,
+      audience: new Set(), // Community IDs. Scoring a rule never opts into posting its caption.
+      pickerOpen: false,
+      description: "",
+      matchHint: "",
+      returnView: state.activeView,
+      returnScroll: window.scrollY,
       activity: [],     // [{_id,label,emoji,amount,unit,isYesNo,srcContextType,srcContextId,srcRuleId}]
-      targets: [],      // recomputed from activity (profile + each world)
-      userToggled: {},  // key -> true once the user manually flips a destination
-      addedWorlds: {}   // key -> true for a non-matching community added via "+ Post to another world"
+      targets: [],      // matched rules and points, independent of the post audience
+      userToggled: {}
     };
     postComposerParsing = false;
     postComposerPublishing = false;
     postComposerAddOpen = false;
-    postComposerAltOpen = false;
   }
 
-  function openPostComposer() {
+  function openPostComposer(options = {}) {
+    if (postComposerPublishing || state.activeView === "post-composer") return;
     var hasWorlds = (state.systems || []).length || (state.communities || []).length;
     var signedIn = !!(state.account && state.account.userId);
     if (!hasWorlds && !signedIn) { showToast("Create a reward system first"); return; }
     resetPostComposer();
-    recomputePostComposerTargets();   // the profile target exists from the start (a caption-only Feed post needs it)
+    postComposer.postOnly = !!(options.feed || options.communityId || options.chooseGroups);
+    postComposer.pickerOpen = !!options.chooseGroups;
+    postComposer.isShared = !!options.feed;
+    if (options.communityId) postComposer.audience.add(options.communityId);
+    if (options.draft) {
+      postComposer.sourceDraft = options.draft;
+      postComposer.caption = options.draft.text;
+      postComposer.file = options.draft.photo?.file || null;
+      if (postComposer.file) postComposer.previewUrl = URL.createObjectURL(postComposer.file);
+    }
+    recomputePostComposerTargets();
     state.activeView = "post-composer";
     saveState();
     render();
     requestAnimationFrame(function () {
-      var ta = els.postComposerMount && els.postComposerMount.querySelector("[data-pc-caption]");
-      if (ta && ta.focus) ta.focus();
       window.scrollTo({ top: 0, left: 0, behavior: "auto" });
     });
   }
@@ -4360,47 +4451,34 @@
 
   function normPostLabel(s) { return String(s || "").toLowerCase().trim(); }
 
-  // Does a parsed activity belong in this rule? Exact when it IS the rule the parse
-  // resolved to; otherwise a whole-word overlap of the activity label against the
-  // rule label/unit (mirrors ruleMatchScore's label test, so "Steps" hits "Daily
-  // steps" but never "Cardio minutes").
-  function activityMatchesRule(activity, rule) {
-    if (activity.srcRuleId && activity.srcRuleId === rule.id) return true;
-    var words = normPostLabel(activity.label).split(/[^a-z0-9]+/).filter(function (w) { return w.length > 2; });
-    if (!words.length) return false;
-    // Whole-word overlap (NOT substring) so "Steps" hits "Daily steps" but "Car"
-    // never matches "Cardio". Tokenize the rule's label+unit the same way.
-    var hayWords = (String(rule.label || "") + " " + String(rule.unit || "")).toLowerCase().split(/[^a-z0-9]+/);
-    return words.some(function (w) { return hayWords.indexOf(w) > -1; });
+  // Match the selected rule in its own world first. In other worlds require
+  // the same activity and units, not a shared word like "daily" or "minutes".
+  function activityKey(activity) {
+    return JSON.stringify([normPostLabel(activity.label), normPostLabel(activity.unit), activity.isYesNo ?? (activity.type === "yesNo")]);
   }
 
-  // Match every activity to at most one rule in this world (each rule used once) and
-  // sum the points those logs would earn (scoring.calculateRule — the same math the
-  // leaderboard uses). Returns the matched rules + total points.
-  function worldMatchForActivities(worldRules, activities) {
-    var used = {};
-    var matchedRules = [];
-    var points = 0;
-    (activities || []).forEach(function (act) {
-      var best = null;
-      for (var i = 0; i < worldRules.length; i++) {
-        var rule = worldRules[i];
-        if (used[rule.id]) continue;
-        if (activityMatchesRule(act, rule)) { best = rule; break; }
-      }
-      if (!best) return;
-      used[best.id] = true;
-      var amt = normalizeAddEntryAmount(act.amount, best);
-      var calc = scoring.calculateRule(best, amt);
+  function worldMatchForActivities(world, activities) {
+    const used = new Set();
+    const matchedRules = [];
+    let points = 0;
+    for (const act of activities) {
+      const source = act.srcContextType === world.type && act.srcContextId === world.id;
+      const rule = world.rules.find((candidate) => {
+        if (used.has(candidate.id)) return false;
+        if (source) return candidate.id === act.srcRuleId;
+        return activityKey(act) === activityKey({ ...candidate, isYesNo: candidate.simpleStyle === "yesNo" });
+      });
+      if (!rule) continue;
+      used.add(rule.id);
+      const amount = normalizeAddEntryAmount(act.amount, rule);
+      const calc = scoring.calculateRule(rule, amount);
       points += numberOrDefault(calc.totalPoints, 0);
-      matchedRules.push({ ruleId: best.id, ruleLabel: best.label, amount: amt, activityId: act._id });
-    });
-    return { matchedRules: matchedRules, points: roundScore(points) };
+      matchedRules.push({ ruleId: rule.id, ruleLabel: rule.label, amount, activityId: act._id });
+    }
+    return { matchedRules, points: roundScore(points) };
   }
 
-  // Rebuild the destination list from the current activity. Auto-toggle = profile ON,
-  // matched worlds ON, unmatched worlds OFF — unless the user has manually flipped a
-  // destination, in which case their choice is preserved.
+  // Rebuild scoring matches without changing the draft's audience.
   function recomputePostComposerTargets() {
     if (!postComposer) return;
     var prevOn = {};
@@ -4408,15 +4486,9 @@
     var acts = postComposer.activity || [];
     var toggled = postComposer.userToggled || {};
     var targets = [];
-    var uid = state.account && state.account.userId;
-    targets.push({
-      key: "profile", type: "profile", id: uid || "", name: "Your profile", emoji: "",
-      on: toggled["profile"] ? !!prevOn["profile"] : true,
-      matched: true, matchedLabels: [], points: 0, matchedRules: []
-    });
     postComposerWorlds().forEach(function (w) {
       var key = w.type + ":" + w.id;
-      var m = worldMatchForActivities(w.rules, acts);
+      var m = worldMatchForActivities(w, acts);
       var matched = m.matchedRules.length > 0;
       targets.push({
         key: key, type: w.type, id: w.id, name: w.name, emoji: w.emoji,
@@ -4451,72 +4523,48 @@
   function mergeParsedActivities(entries) {
     if (!postComposer) return;
     var have = {};
-    (postComposer.activity || []).forEach(function (a) { have[normPostLabel(a.label)] = true; });
+    (postComposer.activity || []).forEach(function (a) { have[activityKey(a)] = true; });
     (entries || []).forEach(function (e) {
       var act = activityFromQuickLogEntry(e);
       if (!act) return;
-      var k = normPostLabel(act.label);
+      var k = activityKey(act);
       if (have[k]) return;
       have[k] = true;
       postComposer.activity.push(act);
     });
   }
 
-  // Read the caption with the AI and attach whatever activity it finds. Idempotent on
-  // identical text. Degrades gracefully with no AI / no rules (the post still works as
-  // a plain photo+caption with manual destination toggles).
-  async function runPostComposerParse(opts) {
-    opts = opts || {};
-    if (!postComposer) return;
-    var caption = String(postComposer.caption || "").trim();
-    if (!caption) {
-      postComposer.parsed = false; postComposer.parsedCaption = "";
-      recomputePostComposerTargets(); renderPostComposer(); return;
-    }
-    if (!opts.force && postComposer.parsedCaption === caption) return;
-    if (!signalsReady() || !window.PointwellSignals || typeof window.PointwellSignals.parseLog !== "function") {
-      postComposer.parsed = true; postComposer.parsedCaption = caption;
-      recomputePostComposerTargets(); renderPostComposer(); return;
-    }
-    var catalog = buildLoggableRuleCatalog();
-    if (!catalog.length) {
-      postComposer.parsed = true; postComposer.parsedCaption = caption;
-      recomputePostComposerTargets(); renderPostComposer(); return;
-    }
-    postComposerParsing = true; renderPostComposer();
-    try {
-      var res = await window.PointwellSignals.parseLog(caption, catalog);
-      postComposerParsing = false;
-      if (!postComposer) return; // composer was closed while we awaited the AI
-      if (res.error) { renderPostComposer(); return; }
-      var entries = (res.entries || []).map(normalizeQuickLogEntry).filter(Boolean);
-      mergeParsedActivities(entries);
-      postComposer.parsed = true; postComposer.parsedCaption = caption;
-      recomputePostComposerTargets(); renderPostComposer();
-    } catch (e) {
-      postComposerParsing = false; renderPostComposer();
-    }
-  }
-
-  // Submit affordance for the AI box (the ↑ button / Enter): run the existing parse + attach on
-  // the current text. In LOG mode the box is a transient activity-entry field, so clear it after
-  // so the next line stacks another activity. In POST mode the same text is the caption, so the
-  // activity is attached but the caption is left intact.
+  // The description is for matching only. It never doubles as a caption.
   async function submitPostComposerActivity() {
-    if (!postComposer || postComposerPublishing) return;
-    var text = String(postComposer.caption || "").trim();
-    if (!text) return;
-    await runPostComposerParse({ force: true });
-    if (!postComposer) return; // closed mid-parse
-    if (postComposer.isShared !== true) {
-      postComposer.caption = "";
-      postComposer.parsed = false;
-      postComposer.parsedCaption = "";
-      renderPostComposer();
-      requestAnimationFrame(function () {
-        var ta = els.postComposerMount && els.postComposerMount.querySelector("[data-pc-caption]");
-        if (ta && ta.focus) ta.focus();
-      });
+    const draft = postComposer;
+    if (!draft || postComposerPublishing || postComposerParsing || !draft.description.trim()) return;
+    const catalog = buildLoggableRuleCatalog();
+    postComposerParsing = true;
+    renderPostComposer();
+    try {
+      const result = await window.PointwellSignals.parseLog(draft.description.trim(), catalog);
+      if (postComposer !== draft) return;
+      if (result.error) throw result.error;
+      const count = draft.activity.length;
+      mergeParsedActivities((result.entries || []).map(normalizeQuickLogEntry).filter(Boolean));
+      if (draft.activity.length > count) {
+        draft.description = "";
+        draft.matchHint = "";
+        postComposerAddOpen = false;
+        recomputePostComposerTargets();
+      } else {
+        draft.matchHint = "No new matches. Edit the description or choose an activity below.";
+        postComposerAddOpen = true;
+      }
+    } catch (error) {
+      if (postComposer !== draft) return;
+      draft.matchHint = "Couldn’t match that right now. You can still choose an activity below.";
+      postComposerAddOpen = true;
+    } finally {
+      if (postComposer === draft) {
+        postComposerParsing = false;
+        renderPostComposer();
+      }
     }
   }
 
@@ -4538,17 +4586,12 @@
     recomputePostComposerTargets(); renderPostComposer();
   }
 
-  // Snap a meal/workout photo → AI estimate → attach the activity (e.g. a meal photo logs its
-  // calories). Reuses the EXISTING vision path (estimateFood + buildEstimateDraftRows, the same
-  // one the coach/quick-log "Snap" uses). The textarea text is sent as the hint. The photo is
-  // also kept so it carries into a shared post (it's only uploaded if you Share as a post).
+  // A scan is for estimating, never an implicit photo attachment.
   async function postComposerSnapPhoto(file) {
     if (!file || !postComposer) return;
     if (!/^image\//i.test(file.type || "")) { showToast("That's not an image — choose a photo"); return; }
     if (file.size > ENTRY_PHOTO_MAX_BYTES) { showToast("Photo is too big (max 5 MB) — pick a smaller one"); return; }
-    if (postComposer.previewUrl) { try { URL.revokeObjectURL(postComposer.previewUrl); } catch (e) { /* ignore */ } }
-    postComposer.file = file;
-    postComposer.previewUrl = URL.createObjectURL(file);
+    const draft = postComposer;
     if (!signalsReady() || !window.PointwellSignals || typeof window.PointwellSignals.estimateFood !== "function" || typeof fileToBase64Parts !== "function") {
       showToast("Sign in to analyze photos");
       recomputePostComposerTargets(); renderPostComposer(); return;
@@ -4556,10 +4599,11 @@
     postComposerParsing = true; renderPostComposer(); // reuse the "reading…" indicator
     try {
       var parts = await fileToBase64Parts(file);
-      var hint = String(postComposer.caption || "").trim();
+      if (postComposer !== draft) return;
+      var hint = draft.description.trim();
       var res = await window.PointwellSignals.estimateFood(parts.data, parts.mediaType, hint);
+      if (postComposer !== draft) return;
       postComposerParsing = false;
-      if (!postComposer) return; // closed while analyzing
       if (res.error || !res.estimate || res.estimate.kind === "other") {
         showToast((res.error && res.error.message) || "Couldn't read that photo — type it instead.");
         recomputePostComposerTargets(); renderPostComposer(); return;
@@ -4572,10 +4616,12 @@
         recomputePostComposerTargets(); renderPostComposer(); return;
       }
       mergeParsedActivities(rows); // map the estimate onto activity chips (editable amounts)
-      postComposer.parsed = true;
+      draft.description = "";
+      draft.matchHint = "";
       recomputePostComposerTargets(); renderPostComposer();
       showToast("Added from your photo — tweak the numbers if needed");
     } catch (e) {
+      if (postComposer !== draft) return;
       postComposerParsing = false;
       if (postComposer) renderPostComposer();
       showToast("Couldn't analyze the photo — try again.");
@@ -4585,10 +4631,10 @@
   // Catalog rules not already attached, for the manual "+ add activity" picker.
   function postComposerAddableRules() {
     var have = {};
-    (postComposer.activity || []).forEach(function (a) { have[normPostLabel(a.label)] = true; });
+    (postComposer.activity || []).forEach(function (a) { have[activityKey(a)] = true; });
     var seen = {};
     return buildLoggableRuleCatalog().filter(function (c) {
-      var k = normPostLabel(c.label);
+      var k = activityKey(c);
       if (have[k] || seen[k]) return false; // one chip per label, even across worlds
       seen[k] = true;
       return true;
@@ -4602,145 +4648,153 @@
     // Manual add: default a number rule to a sensible amount so it scores something.
     if (resolved && !entry.isYesNo) entry.amount = suggestedEntryAmount(resolved.rule);
     mergeParsedActivities([entry]);
+    if (postComposer.matchHint) postComposer.description = "";
+    postComposer.matchHint = "";
     postComposerAddOpen = false;
     recomputePostComposerTargets(); renderPostComposer();
   }
 
-  function postComposerCanPublish() {
-    if (!postComposer) return false;
-    var hasActivity = (postComposer.activity || []).length > 0;
-    var hasCaption = !!String(postComposer.caption || "").trim();
-    var hasPhoto = !!postComposer.file;
-    // "Also share to Feed" ON: a Feed post needs a caption or a photo — a bare log never reaches the Feed.
-    if (postComposer.isShared === true) return hasCaption || hasPhoto;
-    // OFF: an activity logs quietly; a photo/caption (even alone) lands in the matched worlds' Activity.
-    return hasActivity || hasCaption || hasPhoto;
+  // A score and a social post are independent. Only explicit audience choices
+  // can send words or a photo to a community or to the Feed.
+  function selectedPostTargets(pc) {
+    return pc.targets.filter(t => t.on && t.matched);
   }
 
-  // Non-matching communities (a feed but no rule for this activity) the user could still
-  // share to via the explicit "+ Post to another world" picker. Personal systems have no
-  // feed, so they never appear here.
-  function postComposerAltWorlds() {
-    if (!postComposer) return [];
-    return (postComposer.targets || []).filter(function (t) {
-      return t.type === "community" && !t.matched && !(postComposer.addedWorlds && postComposer.addedWorlds[t.key]);
-    });
+  function audienceFor(pc) {
+    const groups = state.communities.filter(c => pc.audience.has(c.id));
+    const names = groups.map(c => c.name || "Community");
+    const groupLabel = names.length > 1 ? names.length + " communities" : names[0];
+    const label = [pc.isShared && "Feed", groupLabel].filter(Boolean).join(" + ");
+    return { groups, names, label };
+  }
+
+  function composerAction(pc) {
+    if (postComposerPublishing) return { label: "Saving…", disabled: true };
+    if (postComposerParsing) return { label: "Matching…", disabled: true };
+    if (pc.description.trim()) return { label: "Review matches", disabled: false };
+    const worlds = selectedPostTargets(pc);
+    const audience = audienceFor(pc);
+    const hasContent = !!(pc.caption.trim() || pc.file);
+    if (audience.groups.length !== pc.audience.size) return { label: "Review your communities", disabled: true };
+    if (pc.activity.some(a => !(a.amount > 0) || !Number.isFinite(a.amount))) return { label: "Enter a positive amount", disabled: true };
+    if (pc.activity.some(a => !worlds.some(t => t.matchedRules.some(r => r.activityId === a._id)))) return { label: "Choose a world for each activity", disabled: true };
+    if (audience.label && !hasContent) return { label: "Add a caption or photo", disabled: true };
+    if (!audience.label && !worlds.length) return { label: hasContent || pc.postOnly ? "Choose where to post" : "Save entry", disabled: true };
+    if (hasContent && !audience.label && !worlds.some(t => t.type === "personal")) {
+      return { label: "Choose where to post your note or photo", disabled: true };
+    }
+    const rule = pc.activity.length === 1 ? pc.activity[0].label : "";
+    return { label: rule ? "Post " + rule : audience.label ? "Post to " + audience.label : "Save entry", disabled: false };
+  }
+
+  function syncComposerAction() {
+    const pc = postComposer;
+    const action = composerAction(pc);
+    const button = els.postComposerMount.querySelector("[data-pc-publish]");
+    button.disabled = action.disabled;
+    button.textContent = action.label;
+    const { label, groups } = audienceFor(pc);
+    const scores = selectedPostTargets(pc);
+    const lines = [];
+    if (pc.sourceDraft?.attach) lines.push("Only the caption and photo will be shared. Logs stay in Activity.");
+    if (label) {
+      if (scores.length) lines.push("Post to " + label + ".");
+      if (groups.length > 1) lines.push("Selected communities share one comment thread.");
+      if (pc.isShared && groups.length) lines.push("Feed comments stay separate.");
+    } else if ((pc.caption.trim() || pc.file) && scores.some(t => t.type === "personal")) {
+      lines.push("Only you can see this note or photo.");
+    } else if (scores.length && !pc.caption.trim() && !pc.file) {
+      lines.push("Check-in only. No post.");
+    }
+    if (scores.some(t => t.type === "community")) lines.push("Group check-ins appear in Activity.");
+    const note = els.postComposerMount.querySelector("[data-pc-summary]");
+    note.textContent = lines.join(" ");
+    note.hidden = !lines.length;
+  }
+
+  function renderPostAudience(pc) {
+    const { groups, names } = audienceFor(pc);
+    const privacy = state.profile.privacy === "private" ? "Approved followers" : "Public · May appear in Discover";
+    const groupButtons = state.communities.map(c => {
+      const checked = pc.audience.has(c.id);
+      return `<button type="button" role="checkbox" class="pc-group-option" aria-checked="${checked}" data-pc-group="${escapeHtml(c.id)}">
+        <span class="pc-group-initials" aria-hidden="true">${escapeHtml(getInitials(c.name || "Community").slice(0, 2))}</span>
+        <span>${escapeHtml(c.name || "Community")}</span>
+        <span class="pc-check" aria-hidden="true">${checked ? svgIcon("check", "icon-sm") : ""}</span>
+      </button>`;
+    }).join("");
+    return `<section class="pc-audience" aria-label="Post to">
+      <h3>Post to${!pc.postOnly ? '<span>Optional</span>' : ""}</h3>
+      <div class="pc-audience-list">
+        <button type="button" class="pc-share-row${pc.isShared ? " is-on" : ""}" data-pc-share role="switch" aria-checked="${pc.isShared}">
+          <span class="pc-dest-icon">${svgIcon("globe", "icon-sm")}</span>
+          <span class="pc-share-text"><span class="pc-share-title">Feed</span><span class="pc-share-sub">${privacy}</span></span>
+          <span class="pc-toggle" aria-hidden="true"><span class="pc-knob"></span></span>
+        </button>
+        ${groupButtons ? `<button type="button" class="pc-share-row${groups.length ? " is-on" : ""}" data-pc-groups aria-expanded="${pc.pickerOpen}" aria-controls="pcGroupOptions">
+          <span class="pc-dest-icon">${svgIcon("users", "icon-sm")}</span>
+          <span class="pc-share-text"><span class="pc-share-title">Communities</span><span class="pc-share-sub">${groups.length ? escapeHtml(names.join(", ")) : "Members only"}</span></span>
+          <span class="pc-choose">${pc.pickerOpen ? "Done" : groups.length ? "Edit" : "Choose"}</span>
+        </button>
+        <div id="pcGroupOptions" role="group" aria-label="Choose communities"${pc.pickerOpen ? "" : " hidden"}>${groupButtons}</div>` : ""}
+      </div>
+    </section>`;
   }
 
   function renderPostComposer() {
-    var mount = els.postComposerMount;
+    const mount = els.postComposerMount;
     if (!mount) return;
-    if (state.activeView !== "post-composer" || !postComposer) { mount.innerHTML = ""; return; }
-
-    var pc = postComposer;
-    var sharing = pc.isShared === true; // true = post mode; false (default) = quiet log mode
-    var authorName = (state.profile && state.profile.name) ? state.profile.name : "You";
-    var avatarUrl = state.profile && state.profile.avatarUrl ? state.profile.avatarUrl : "";
-    var avatar = avatarUrl
-      ? `<span class="pc-avatar" style="background-image:url('${escapeHtml(avatarUrl)}')"></span>`
-      : `<span class="pc-avatar pc-avatar-fallback">${escapeHtml((authorName[0] || "Y").toUpperCase())}</span>`;
-
-    // Photo attach is always available: with "Also share to Feed" off it lands in the worlds' Activity.
-    var photoSlot = pc.previewUrl
-      ? `<div class="pc-photo has-photo"><img src="${escapeHtml(pc.previewUrl)}" alt="Post photo preview"><button type="button" class="pc-photo-remove" data-pc-photo-remove aria-label="Remove photo">×</button></div>`
-      : `<button type="button" class="pc-photo pc-photo-add" data-pc-photo aria-label="Add a photo"><span class="pc-photo-cam" aria-hidden="true">${svgIcon("camera")}</span><span class="pc-photo-text">Photo</span></button>`;
-
-    var activityChips = (pc.activity || []).map(renderPostComposerActivityChip).join("");
-    var parsingChip = postComposerParsing ? `<span class="pc-chip pc-chip-loading"><span class="pc-spinner" aria-hidden="true"></span>Reading…</span>` : "";
-    // Activities attach from the AI input (↑ / Enter). Manual rule picking stays as a quiet fallback link.
-    var addManualLink = `<button type="button" class="pc-add-manual" data-pc-add aria-expanded="${postComposerAddOpen ? "true" : "false"}">＋ Add manually</button>`;
-    var addPicker = postComposerAddOpen ? renderPostComposerAddPicker() : "";
-    var activityHint = "";
-    if (!postComposerParsing && pc.parsed && !(pc.activity || []).length) {
-      activityHint = `<p class="pc-activity-hint">No activity detected${sharing ? " — add one above, or just post the photo/caption." : " — type what you did, or add one above."}</p>`;
-    } else if (!pc.parsed && !(pc.activity || []).length) {
-      activityHint = `<p class="pc-activity-hint">Type what you did and the AI attaches the activity + matches it to your worlds.</p>`;
-    }
-
-    // Destinations show ONLY worlds whose rule matches the activity. In post mode the profile
-    // target leads, plus any non-matching community explicitly added via "+ Post to another world".
-    var worldTargets = (pc.targets || []).filter(function (t) { return t.type !== "profile"; });
-    var visibleWorlds = worldTargets.filter(function (t) {
-      return t.matched || (sharing && pc.addedWorlds && pc.addedWorlds[t.key]);
-    });
-    var destRows = "";
-    if (sharing) {
-      var profileTgt = (pc.targets || []).find(function (t) { return t.type === "profile"; });
-      if (profileTgt) destRows += renderPostComposerTargetRow(profileTgt);
-    }
-    destRows += visibleWorlds.map(renderPostComposerTargetRow).join("");
-
-    var altBtn = "";
-    var altPicker = "";
-    if (sharing) {
-      if (postComposerAltWorlds().length) altBtn = `<button type="button" class="pc-alt-add" data-pc-alt aria-expanded="${postComposerAltOpen ? "true" : "false"}"><span aria-hidden="true">＋</span> Post to another world</button>`;
-      altPicker = postComposerAltOpen ? renderPostComposerAltPicker() : "";
-    }
-    var destHint = (!visibleWorlds.length && !destRows)
-      ? `<p class="pc-activity-hint">Log an activity above and the worlds it counts in show up here.</p>`
-      : "";
-
-    // Only the visible (matched, or explicitly added) ON worlds contribute points.
-    var worldsOn = visibleWorlds.filter(function (t) { return t.on; });
-    var pts = roundScore(worldsOn.reduce(function (sum, t) { return sum + numberOrDefault(t.points, 0); }, 0));
-    var profileOn = sharing && (pc.targets || []).some(function (t) { return t.type === "profile" && t.on; });
-    var onCount = worldsOn.length + (profileOn ? 1 : 0);
-    var canPublish = postComposerCanPublish();
-    var ptsLabel = pts > 0 ? ` · +${formatPoints(pts)} pts` : "";
-    var hasNote = !!(String(pc.caption || "").trim() || pc.file);
-    var publishLabel = sharing
-      ? (onCount > 0 ? `Post to ${onCount}${ptsLabel}` : "Post")
-      : (hasNote && worldsOn.some(function (t) { return t.type === "community"; }) ? `Log + post to worlds${ptsLabel}` : `Log${ptsLabel}`);
-    if (postComposerPublishing) publishLabel = sharing ? "Posting…" : "Logging…";
-
-    var shareRow = `
-      <button type="button" class="pc-share-row${sharing ? " is-on" : " is-off"}" data-pc-share role="switch" aria-checked="${sharing ? "true" : "false"}">
-        <span class="pc-share-icon" aria-hidden="true">${sharing ? "📣" : "📝"}</span>
-        <span class="pc-share-text">
-          <span class="pc-share-title">Also share to Feed</span>
-          <span class="pc-share-sub">${sharing ? "On · also posts to your profile (the Feed) — needs a caption or photo" : "Off · counts in your worlds; a photo or caption shows in their Activity only"}</span>
-        </span>
-        <span class="pc-toggle" aria-hidden="true"><span class="pc-knob"></span></span>
-      </button>`;
-
+    const pc = postComposer;
+    if (state.activeView !== "post-composer" || !pc) { mount.innerHTML = ""; return; }
+    const locked = postComposerPublishing || postComposerParsing;
+    const targets = pc.targets.filter(t => t.matched);
+    const selected = selectedPostTargets(pc);
+    const rules = pc.postOnly ? [] : buildLoggableRuleCatalog();
+    const compact = pc.activity.length && !pc.description && !postComposerAddOpen;
+    const offerSharing = pc.activity.length && !pc.showSharing && !pc.caption && !pc.file && !pc.isShared && !pc.audience.size;
+    const description = rules.length ? `
+      <div class="pc-caption-wrap"${compact ? " hidden" : ""}>
+        <textarea data-pc-description class="pc-caption" rows="2" aria-label="Describe your activity" maxlength="${POST_CAPTION_MAX}" placeholder="I ran 5 km this morning"${locked ? " readonly" : ""}>${escapeHtml(pc.description)}</textarea>
+        <div class="pc-caption-bar">
+          <button type="button" class="pc-scan" data-pc-snap>${svgIcon("camera", "icon-sm")} Scan with AI</button>
+          <span>Not posted</span>
+        </div>
+      </div>
+      ${pc.matchHint ? `<p class="pc-activity-hint" role="status">${escapeHtml(pc.matchHint)}</p>` : ""}
+      <div class="pc-add-manual-row">
+        <button type="button" class="pc-add-manual" data-pc-add aria-expanded="${postComposerAddOpen}">${svgIcon("plus", "icon-sm")} ${postComposerAddOpen ? "Close list" : pc.activity.length ? "Add another" : "Choose an activity"}</button>
+      </div>
+      ${postComposerAddOpen ? renderPostComposerAddPicker() : ""}` :
+      `<p class="pc-activity-hint">Make a goal in Build or join a community to start tracking. You can also share a post to Feed.</p>`;
     mount.innerHTML = `
       <div class="pc-head">
         <button type="button" class="pc-back" data-pc-back aria-label="Cancel"${postComposerPublishing ? " disabled" : ""}>‹</button>
-        <span class="pc-eyebrow">${sharing ? "New post" : "New entry"}</span>
-        <button type="button" class="pc-coach" data-coach-open aria-label="Ask Coach">${svgIcon("sparkle", "icon-xs")} Coach<span data-coach-count></span></button>
-        <span class="pc-author">${escapeHtml(authorName)}</span>
-        ${avatar}
+        <h2 class="pc-eyebrow" id="postComposerTitle">${pc.postOnly ? "New post" : "New entry"}</h2>
+        ${pc.postOnly ? "" : `<button type="button" class="pc-coach" data-coach-open aria-label="Ask Coach">${svgIcon("sparkle", "icon-xs")} Coach<span data-coach-count></span></button>`}
       </div>
-
-      <div class="pc-media-row">
-        ${photoSlot}
-        <label class="pc-caption-wrap">
-          <textarea data-pc-caption class="pc-caption" rows="${sharing ? 3 : 2}" maxlength="${POST_CAPTION_MAX}" placeholder="${sharing ? "Write a caption…" : "What did you do? e.g. leg day with the boys, 8000 steps"}">${escapeHtml(pc.caption || "")}</textarea>
-          <div class="pc-caption-bar">
-            <button type="button" class="pc-cap-btn pc-cap-cam" data-pc-snap aria-label="Snap a meal or workout for the AI to estimate">${svgIcon("camera", "icon-xs")}</button>
-            <span class="pc-caption-foot">${svgIcon("sparkle", "icon-xs")} ${sharing ? "Caption · AI reads it for activity" : "Type, or snap a photo"}${postComposerParsing ? " · reading…" : ""}</span>
-            <button type="button" class="pc-cap-btn pc-caption-submit" data-pc-caption-submit aria-label="Log activity"><span aria-hidden="true">↑</span></button>
-          </div>
-        </label>
+      <div class="pc-block"${locked ? " inert" : ""}>
+        ${rules.length && !pc.activity.length ? '<h3>What did you do?</h3>' : ""}
+        ${pc.activity.length ? `<div class="pc-activity">${pc.activity.map(renderPostComposerActivityChip).join("")}</div>` : ""}
+        ${pc.postOnly ? "" : description}
+        ${targets.length ? `<h3 class="pc-where">Where it counts <span>${selected.length} selected</span></h3>
+          <div class="pc-dests">${targets.map(renderPostComposerTargetRow).join("")}</div>` : ""}
+        ${offerSharing ? `<button type="button" class="pc-offer" data-pc-offer>
+          ${svgIcon("camera")}<span>Add a photo or caption<small>Choose Feed, communities or both</small></span>${svgIcon("chevron-right", "icon-sm")}
+        </button>` : `
+        ${pc.postOnly ? `<div class="pc-author">
+          ${renderAvatar({ className: "member-avatar act-av", name: state.profile.name, avatarUrl: state.profile.avatarUrl, color: state.profile.accent || "#355d91" })}
+          <strong>${escapeHtml(state.profile.name || "You")}</strong></div>` : '<h3 class="pc-note-title">Caption or photo <span>Optional</span></h3>'}
+        <div class="pc-media-row${pc.postOnly ? " is-social" : ""}">
+          ${pc.previewUrl
+            ? `<div class="pc-photo has-photo"><img src="${escapeHtml(pc.previewUrl)}" alt="Photo to attach"><button type="button" class="pc-photo-remove" data-pc-photo-remove aria-label="Remove photo">×</button></div>`
+            : `<button type="button" class="pc-photo pc-photo-add" data-pc-photo aria-label="Attach a photo">${svgIcon("camera")}<span>Photo</span></button>`}
+          <textarea data-pc-caption rows="2" maxlength="${POST_CAPTION_MAX}" aria-label="Caption" placeholder="${pc.postOnly ? "What’s on your mind?" : "Write a caption…"}">${escapeHtml(pc.caption)}</textarea>
+        </div>
+        ${renderPostAudience(pc)}`}
+        <p class="pc-summary" data-pc-summary role="status" hidden></p>
       </div>
-
-      ${(activityChips || parsingChip) ? `<div class="pc-section-label">Attached from your log</div>
-      <div class="pc-activity">${activityChips}${parsingChip}</div>` : ""}
-      <div class="pc-add-manual-row">${addManualLink}</div>
-      ${addPicker}
-      ${activityHint}
-
-      ${destRows ? `<div class="pc-section-label pc-dests-label">${sharing ? "Posts to" : "Counts toward"}</div>
-      <div class="pc-dests">${destRows}</div>` : ""}
-      ${altBtn}
-      ${altPicker}
-      ${destHint}
-
-      ${shareRow}
-
-      <button type="button" class="pc-publish" data-pc-publish${canPublish && !postComposerPublishing ? "" : " disabled"}>${escapeHtml(publishLabel)}</button>
-      <p class="pc-foot-note">${sharing ? "One public thread from the start — it shows on the Feed and as “On Feed · public” in your worlds' Activity." : "Counts toward your goals. A photo or caption is posted to those worlds' Activity — not the Feed."}</p>
-    `;
+      <button type="button" class="pc-publish" data-pc-publish disabled></button>`;
+    syncComposerAction();
   }
 
   function renderPostComposerActivityChip(act) {
@@ -4774,20 +4828,11 @@
   }
 
   function renderPostComposerTargetRow(t) {
-    // Only matched worlds, the profile, or an explicitly-added community reach this row, so
-    // there is never a "no match" entry. A matched world shows what it matched + its points; an
-    // added non-matching community is a pure-social share (no rule here → no points).
-    var sub;
-    if (t.type === "profile") {
-      sub = "Posts to your profile + your followers' feed";
-    } else if (t.matched) {
-      sub = `matches ${escapeHtml(t.matchedLabels.join(" + "))}${t.points ? " · +" + formatPoints(t.points) + " pts" : ""}`;
-    } else {
-      sub = "Social post · no points here";
-    }
-    var icon = t.type === "profile"
-      ? `<span class="pc-dest-icon pc-dest-icon-profile" aria-hidden="true">👤</span>`
-      : `<span class="pc-dest-icon" aria-hidden="true">${t.emoji ? ruleIconSvg(t.emojiLabel || t.name || "", "icon-xs") : svgIcon("globe", "icon-xs")}</span>`;
+    const personal = t.type === "personal";
+    const kind = personal ? "Personal" : "Community";
+    const sub = !t.matched ? "Community · No points" :
+      `${kind} · ${escapeHtml(t.matchedLabels.join(" + "))}${t.points ? " · +" + formatPoints(t.points) + " pts" : ""}`;
+    const icon = `<span class="pc-dest-icon" aria-hidden="true">${svgIcon(personal ? "user" : "users", "icon-sm")}</span>`;
     return `
       <button type="button" class="pc-dest-row${t.on ? " is-on" : ""}" data-pc-target="${escapeHtml(t.key)}" role="switch" aria-checked="${t.on ? "true" : "false"}">
         ${icon}
@@ -4799,19 +4844,6 @@
       </button>`;
   }
 
-  // The "+ Post to another world" dropdown (post mode only): non-matching communities you can
-  // still share to for a pure-social post. Selecting one reveals it as an ON destination.
-  function renderPostComposerAltPicker() {
-    var worlds = postComposerAltWorlds();
-    if (!worlds.length) return `<div class="pc-add-picker"><p class="pc-activity-hint">No other communities to post to.</p></div>`;
-    var opts = worlds.map(function (t) {
-      return `<button type="button" class="pc-add-option" data-pc-alt-world="${escapeHtml(t.key)}">
-        <span class="pc-add-option-label">${escapeHtml(t.name)}</span>
-        <span class="pc-add-option-ctx">social post · no points</span>
-      </button>`;
-    }).join("");
-    return `<div class="pc-add-picker">${opts}</div>`;
-  }
 
   // One-time delegated wiring on the static post-composer section (innerHTML of the
   // mount is replaced every render, so listeners live on the parent).
@@ -4825,6 +4857,12 @@
       if (postComposerPublishing) return; // ignore all composer input while a publish is in flight
       var t = event.target;
       if (t.closest("[data-pc-back]")) { closePostComposer(); return; }
+      if (t.closest("[data-pc-offer]")) {
+        postComposer.showSharing = true;
+        renderPostComposer();
+        view.querySelector("[data-pc-caption]").focus();
+        return;
+      }
       if (t.closest("[data-pc-photo]")) { if (els.postComposerPhotoInput) els.postComposerPhotoInput.click(); return; }
       if (t.closest("[data-pc-photo-remove]")) { postComposerRemovePhoto(); return; }
       var removeChip = t.closest("[data-pc-chip-remove]");
@@ -4833,20 +4871,34 @@
         postComposer.activity = (postComposer.activity || []).filter(function (a) { return a._id !== rid; });
         recomputePostComposerTargets(); renderPostComposer(); return;
       }
-      if (t.closest("[data-pc-caption-submit]")) { submitPostComposerActivity(); return; }
+      if (postComposerParsing) return;
       if (t.closest("[data-pc-snap]")) { if (els.postComposerSnapInput) els.postComposerSnapInput.click(); return; }
       if (t.closest("[data-pc-add]")) { postComposerAddOpen = !postComposerAddOpen; renderPostComposer(); return; }
       var addRule = t.closest("[data-pc-add-rule]");
       if (addRule) { postComposerAddActivity(addRule.getAttribute("data-ctx-type"), addRule.getAttribute("data-ctx-id"), addRule.getAttribute("data-rule-id")); return; }
-      if (t.closest("[data-pc-alt]")) { postComposerAltOpen = !postComposerAltOpen; renderPostComposer(); return; }
-      var altWorld = t.closest("[data-pc-alt-world]");
-      if (altWorld) {
-        var altKey = altWorld.getAttribute("data-pc-alt-world");
-        postComposer.addedWorlds[altKey] = true;
-        var altTgt = (postComposer.targets || []).find(function (x) { return x.key === altKey; });
-        if (altTgt) { altTgt.on = true; postComposer.userToggled[altKey] = true; }
-        postComposerAltOpen = false;
-        renderPostComposer(); return;
+      const picker = t.closest("[data-pc-groups]");
+      const group = t.closest("[data-pc-group]");
+      const feed = t.closest("[data-pc-share]");
+      if (picker || group || feed) {
+        const pc = postComposer;
+        const oldList = view.querySelector("#pcGroupOptions");
+        const scrollTop = oldList?.scrollTop || 0;
+        if (picker) pc.pickerOpen = !pc.pickerOpen;
+        if (feed) pc.isShared = !pc.isShared;
+        if (group) {
+          const id = group.dataset.pcGroup;
+          if (pc.audience.has(id)) pc.audience.delete(id);
+          else pc.audience.add(id);
+        }
+        view.querySelector(".pc-audience").outerHTML = renderPostAudience(pc);
+        const list = view.querySelector("#pcGroupOptions");
+        if (list) list.scrollTop = scrollTop;
+        const refocus = group ? Array.from(list.querySelectorAll("[data-pc-group]")).find(b => b.dataset.pcGroup === group.dataset.pcGroup)
+          : view.querySelector(feed ? "[data-pc-share]" : "[data-pc-groups]");
+        refocus?.focus({ preventScroll: true });
+        if (picker && pc.pickerOpen) list.scrollIntoView({ block: "nearest" });
+        syncComposerAction();
+        return;
       }
       var targetRow = t.closest("[data-pc-target]");
       if (targetRow) {
@@ -4855,39 +4907,30 @@
         if (tgt) { tgt.on = !tgt.on; postComposer.userToggled[key] = true; renderPostComposer(); }
         return;
       }
-      if (t.closest("[data-pc-share]")) {
-        postComposer.isShared = !postComposer.isShared;
-        renderPostComposer(); return;
-      }
+
       if (t.closest("[data-pc-publish]")) { publishPostComposer(); return; }
     });
 
-    // Caption: store on input (no re-render = no caret jump), parse on blur/change.
+    // Preserve focus: update only the dependent fields, never replace the input.
     view.addEventListener("input", function (event) {
-      if (!postComposer) return;
-      var ta = event.target.closest("[data-pc-caption]");
-      if (ta) {
-        postComposer.caption = ta.value;
-        var pub = els.postComposerMount && els.postComposerMount.querySelector("[data-pc-publish]");
-        if (pub && !postComposerPublishing) pub.disabled = !postComposerCanPublish();   // a caption alone can publish now
-        return;
+      if (!postComposer || postComposerPublishing || postComposerParsing) return;
+      const field = event.target;
+      if (field.matches("[data-pc-description]")) postComposer.description = field.value;
+      if (field.matches("[data-pc-caption]")) postComposer.caption = field.value;
+      if (field.matches("[data-pc-amt]")) {
+        const act = postComposer.activity.find(a => a._id === field.dataset.pcAmt);
+        if (act) act.amount = numberOrDefault(field.value, 0);
+        recomputePostComposerTargets();
+        els.postComposerMount.querySelectorAll("[data-pc-target]").forEach((row) => {
+          const target = postComposer.targets.find(t => t.key === row.dataset.pcTarget);
+          if (target) row.outerHTML = renderPostComposerTargetRow(target);
+        });
       }
-      var amt = event.target.closest("[data-pc-amt]");
-      if (amt) {
-        var act = (postComposer.activity || []).find(function (a) { return a._id === amt.getAttribute("data-pc-amt"); });
-        if (act) act.amount = numberOrDefault(amt.value, 0); // recompute on change (blur), not each keystroke
-      }
+      syncComposerAction();
     });
-    view.addEventListener("change", function (event) {
-      if (!postComposer) return;
-      if (event.target.closest("[data-pc-caption]")) { runPostComposerParse(); return; }
-      if (event.target.closest("[data-pc-amt]")) { recomputePostComposerTargets(); renderPostComposer(); return; }
-    });
-    // Enter (no Shift) in the AI box submits the activity instead of inserting a newline.
     view.addEventListener("keydown", function (event) {
-      if (!postComposer || postComposerPublishing) return;
-      if (event.key !== "Enter" || event.shiftKey) return;
-      if (!event.target.closest("[data-pc-caption]")) return;
+      if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+      if (!event.target.matches("[data-pc-description]")) return;
       event.preventDefault();
       submitPostComposerActivity();
     });
@@ -4910,110 +4953,68 @@
 
   function closePostComposer() {
     if (postComposerPublishing) return; // don't tear down state mid-publish (avoids a null-deref race)
+    const { returnView, returnScroll } = postComposer;
     resetPostComposer();
     postComposer = null;
-    state.activeView = "dashboard";
+    state.activeView = returnView || "dashboard";
     saveState();
     render();
-    window.scrollTo({ top: 0, left: 0, behavior: "auto" });
+    window.scrollTo({ top: returnScroll, left: 0, behavior: "auto" });
   }
 
-  // Publish = ONE posts row, fanned out to every ON destination. Communities get the
-  // existing per-rule scoring write (community_entries, linked by post_id) + a
-  // post_targets row; personal systems get the existing personal write; your profile
-  // gets a profile post_target. Private (Share off) writes the scoring entries only —
-  // no post_targets, no feed exposure. Reuses the proven community/personal log paths.
+  // Publishing and scoring use separate selections. A log never copies its
+  // activity details to Feed, or its caption to an unselected community.
   async function publishPostComposer() {
-    if (!postComposer || postComposerPublishing) return;
+    if (!postComposer || composerAction(postComposer).disabled) return;
+    if (postComposer.description.trim()) return submitPostComposerActivity();
     var uid = state.account && state.account.userId;
-    if (!signalsReady() || !uid || !window.PointwellSignals || typeof window.PointwellSignals.createPost !== "function") {
+    if (!signalsReady() || !uid || typeof window.PointwellSignals?.publishToAudience !== "function") {
       showToast("Sign in to post."); return;
     }
-    // Make sure the AI has read the latest caption before we fan out. The post itself
-    // keeps the full caption (up to POST_CAPTION_MAX); the bridged legacy entry message
-    // is capped at ENTRY_MESSAGE_MAX below for feed parity with other entries.
     var caption = String(postComposer.caption || "").trim().slice(0, POST_CAPTION_MAX);
-    if (caption && postComposer.parsedCaption !== caption) {
-      await runPostComposerParse({ force: false });
-    }
-    if (!postComposerCanPublish()) { showToast("Add a photo, caption, or activity."); return; }
 
     postComposerPublishing = true; renderPostComposer();
 
-    var isShared = postComposer.isShared !== false;
-    var activityPayload = (postComposer.activity || []).map(function (a) {
-      return { ruleLabel: a.label, emoji: a.emoji || "", amount: a.amount, unit: a.unit || "" };
-    });
+    const draft = postComposer;
+    const onTargets = selectedPostTargets(draft);
+    const audience = audienceFor(draft);
+    const hasNote = !!caption || !!draft.file;
+    const groups = audience.groups.map(c => ({
+      id: c.id, points: onTargets.find(t => t.type === "community" && t.id === c.id)?.points || 0
+    }));
 
-    // Which ON destinations are actually visible (mirrors the render filter). Computed up front:
-    // with "Also share to Feed" OFF, a photo/caption becomes a post ONLY if a world is there to hold
-    // it (its Activity) — with none, the log still counts and nothing is posted.
-    var addedW = postComposer.addedWorlds || {};
-    var onTargets = (postComposer.targets || []).filter(function (t) {
-      if (!t.on) return false;
-      if (t.type === "profile") return true;
-      return t.matched || (isShared && addedW[t.key]);
-    });
-    var worldsForPost = onTargets.some(function (t) { return t.type === "community"; });
-    var personalsOn = onTargets.some(function (t) { return t.type === "personal"; });
-    var hasNote = !!caption || !!postComposer.file;
-    var wantsPost = isShared || (hasNote && worldsForPost);
-    if (!isShared && hasNote && !worldsForPost && !personalsOn) {
-      postComposerPublishing = false; renderPostComposer();
-      showToast("Add an activity so it lands in a world, or turn on Also share to Feed."); return;
-    }
-
-    // Upload the photo once (failure must not lose the post — publish without it). A personal
-    // system keeps the photo/caption on its own entry even when no post is made.
+    // Keep the draft if an upload fails. Never publish a different post silently.
     var photoPath = "";
-    if ((wantsPost || personalsOn) && postComposer.file && typeof window.PointwellSignals.uploadEntryPhoto === "function") {
+    if (postComposer.file) {
       try {
-        var up = await window.PointwellSignals.uploadEntryPhoto(postComposer.file, "personal/" + uid);
-        if (up.error || !up.path) showToast("Couldn't upload the photo — posting without it.");
-        else photoPath = up.path;
-      } catch (e) { showToast("Couldn't upload the photo — posting without it."); }
-    }
-
-    // A quiet log (nothing added, Feed OFF) is COUNTS-ONLY — it never creates a posts row, so logging
-    // keeps working even if the posts tables aren't migrated. A photo/caption creates the post (+ its
-    // world targets → their Activity); "Also share to Feed" adds the profile target on top.
-    // The entry writes below pass postId="" for a quiet log, so post_id is omitted (never touches the column).
-    var postId = "";
-    if (wantsPost) {
-      // is_shared = true whenever a post exists at all: can_view_post needs it for anyone but the author
-      // (an OFF + photo/caption post is read by the world's members in Activity).
-      var created = await Promise.resolve(window.PointwellSignals.createPost(uid, caption, photoPath, activityPayload, true)).catch(function (e) { return { error: (e && e.code) ? e : { message: "post failed" } }; });
-      if (!postComposer) { postComposerPublishing = false; return; } // closed mid-publish
-      if (!created || created.error || !created.post || !created.post.id) {
-        postComposerPublishing = false; renderPostComposer();
-        var perr = created && created.error;
-        console.error("[post-first] createPost failed:", perr);
-        showToast(isMissingTableError(perr) ? "Posting isn't set up yet — run the post-first migration." : ((perr && perr.message) || "Couldn't publish — try again."));
+        const up = await window.PointwellSignals.uploadEntryPhoto(postComposer.file, "personal/" + uid);
+        if (!up.path || up.error) throw new Error("Upload failed");
+        photoPath = up.path;
+      } catch (error) {
+        postComposerPublishing = false;
+        renderPostComposer();
+        showToast("Couldn’t upload the photo. Retry or remove it to continue.");
         return;
       }
-      postId = created.post.id;
     }
 
-    // Only ON targets that are actually VISIBLE get written (onTargets, above) — a world that was
-    // toggled on then made non-matching by an activity edit (now hidden) can't be published behind
-    // the user's back. Profile is always eligible (its own gate is in the loop).
-    var dbWork = [];
-    var anyFeed = false;
+    const S = window.PointwellSignals;
+    let delivery = {};
+    if (audience.label) {
+      delivery = await S.publishToAudience(uid, caption, photoPath, groups, draft.isShared)
+        .catch(() => ({ error: true }));
+      if (delivery.error) {
+        postComposerPublishing = false;
+        renderPostComposer();
+        showToast("Couldn’t confirm the post. Your draft is still here.");
+        return;
+      }
+    }
 
+    const dbWork = [];
     onTargets.forEach(function (t) {
-      if (t.type === "profile") {
-        // A profile target is the social artifact — only when shared AND it's a real
-        // post (photo or caption), never for a bare activity-only log.
-        if (isShared && (caption || photoPath)) {
-          anyFeed = true;
-          dbWork.push(Promise.resolve(window.PointwellSignals.addPostTarget(postId, "profile", uid, 0)).catch(function () { return { error: { message: "x" } }; }));
-        }
-        return;
-      }
-      // World target: write the per-rule scoring entries (POINTS ONLY). The caption/photo live on
-      // the posts row now — the community feed reads the post card (Phase 3), so we no longer mirror
-      // caption/photo onto community_entries (the old Phase-2 bridge is retired). post_id still links
-      // each scoring row to the post for delete-cascade + leaderboard semantics.
+      const postId = t.type === "personal" ? delivery.feedId || delivery.groupPostId || ""
+        : draft.audience.has(t.id) ? delivery.groupPostId || "" : "";
       if (t.type === "community") {
         var community = (state.communities || []).find(function (c) { return c.id === t.id; });
         if (!community) return;
@@ -5026,16 +5027,8 @@
           dbWork.push(Promise.resolve(pushCommunityEntryToDb(community, rule.id, "", "", postId)).catch(function () { return { error: { message: "x" } }; }));
         });
         saveCommunitySummaryForMember(community, "me");
-        // Every ON community gets the post's community target (→ that world's Activity) — matched
-        // ones carry points, an explicitly-added non-matching one is a pure-social share (0 points).
-        if (postId) {
-          dbWork.push(Promise.resolve(window.PointwellSignals.addPostTarget(postId, "community", t.id, t.points)).catch(function () { return { error: { message: "x" } }; }));
-        }
       } else {
-        // Personal system → the existing personal write (local scoring; no feed/post_target). The
-        // personal WORLD detail still renders check-ins from quickEntries (it has no post_target to
-        // read), so a SHARED post keeps its caption/photo on the first entry; a private log carries
-        // neither. (Distinct from the community bridge, which IS retired above.)
+        // A personal note stays with the local check-in.
         var pMsg = hasNote ? caption.slice(0, ENTRY_MESSAGE_MAX) : "";
         var pPhoto = photoPath;
         var system = (state.systems || []).find(function (s) { return s.id === t.id; });
@@ -5061,31 +5054,30 @@
     });
 
     saveState();
-    Promise.all(dbWork).then(function (results) {
-      var errs = (results || []).filter(function (r) { return r && r.error; }).map(function (r) { return r.error; });
-      if (errs.length) {
-        console.error("[post-first] some writes didn't sync:", errs);
-        showToast(isMissingTableError(errs[0]) ? "Saved on this device — run the post-first migration to sync." : ((isShared && anyFeed ? "Posted" : "Logged") + " — but part of it didn't sync."));
-      }
-      // The new post reaches the Feed (profile target) / the worlds' Activity (community targets)
-      // through the post streams — re-read them now so it shows without a reload.
-      if (postId) {
-        Promise.all([loadCommunityPosts(), loadMyProfilePosts()]).then(function () {
-          if (state.activeView === "feed") renderActiveFeed();
-          else if (state.activeView === "community-detail") renderCommunityDetail();
-        }).catch(function () {});
-      }
-    }).catch(function () {});
-
-    postComposerPublishing = false;
+    const results = await Promise.all(dbWork);
+    const failed = results.some(result => result?.error);
+    const receipt = onTargets.length === 1 ? onTargets[0].name : onTargets.length + " worlds";
+    const feedFailed = draft.isShared && !delivery.feedId;
+    if (delivery.groupPostId || delivery.feedId) {
+      await Promise.all([loadCommunityPosts(), loadMyProfilePosts()]);
+    }
+    const stillHere = state.activeView === "post-composer";
+    if (draft.sourceDraft === activityDraft) resetActivityDraft(activityDraft.communityId);
     resetPostComposer();
     postComposer = null;
-    // Shared posts land in your feeds; a private log returns you to Today.
-    state.activeView = isShared && anyFeed ? "feed" : "dashboard";
+    if (stillHere) {
+      state.activeView = delivery.feedId ? "feed" : "dashboard";
+      if (delivery.feedId) state.feedTab = "friends";
+      window.scrollTo(0, 0);
+    }
     saveState();
-    render();
-    window.scrollTo({ top: 0, left: 0, behavior: "auto" });
-    showToast(isShared && anyFeed ? "Posted" : "Logged");
+    if (stillHere && delivery.groupPostId && !delivery.feedId && state.activeView === "dashboard") {
+      if (draft.returnView !== "community-detail") worldBackView = draft.returnView;
+      openWorldActivity(groups[0].id, { postId: delivery.groupPostId });
+    } else render();
+    const message = feedFailed ? "Posted to communities only. Use Share to Feed in Activity to retry."
+      : audience.label ? "Posted to " + audience.label : "Logged in " + receipt;
+    showToast(failed ? (audience.label ? message + " " : "") + "Some points didn’t sync. Check Activity before retrying." : message);
   }
 
   // ── Friends view + a friend's today activity ───────────────────────────────
@@ -5144,7 +5136,7 @@
     const seen = new Set(people.map((p) => String(p.userId)));
     // Friends you share no world with: we can't see their day, but they're still your people.
     const elsewhere = (friendsDetailed || []).filter((f) => !seen.has(String(f.user_id)));
-    const active = people.filter((p) => p.active);
+    const active = people.filter((p) => p.active && p.isFriend);
     const quiet = people.filter((p) => !p.active && p.isFriend);
     const mayKnow = people.filter((p) => !p.isFriend);
     const row = (p) => `<div class="pp-row${p.active ? "" : " is-dim"}">
@@ -5777,9 +5769,7 @@
     return applyWorldLayout(tiles);
   }
 
-  // Order: if the user has dragged tiles (state.homeLayout.order, Phase 2), honor that;
-  // otherwise default to communities first (by today's points desc), then personal systems
-  // (by points desc). Each tile's SIZE is explicit + persisted (worldTileSize), not derived.
+  // Unless explicitly arranged, preserve catalog order even as points change.
   function applyWorldLayout(tiles) {
     const layout = state.homeLayout;
     if (layout && Array.isArray(layout.order) && layout.order.length) {
@@ -5790,11 +5780,7 @@
       Object.keys(byKey).forEach((k) => ordered.push(byKey[k])); // newly-joined worlds at the end
       return ordered;
     }
-    const score = (t) => numberOrDefault(t.myPoints, 0);
-    return tiles.slice().sort((a, b) => {
-      if (a.type !== b.type) return a.type === "community" ? -1 : 1;
-      return score(b) - score(a);
-    });
+    return tiles;
   }
 
   // ── Per-tile SIZE (medium · large), persisted per user ───────────────────────
@@ -5819,7 +5805,7 @@
   function setWorldTileSize(key, size) {
     if (WORLD_SIZES.indexOf(size) === -1) return;
     worldLayout().sizes[key] = size;
-    saveState();
+    saveWorldLayout(worldLayoutState());
     // Resizing REPACKS the pages, so this world can land on a different one — follow it.
     // Clamping the page index (all renderWorldGrid does) isn't enough: collapsing the last
     // large world pulls it back a page and leaves the user staring at a page that now holds
@@ -5918,7 +5904,7 @@
      (renderWorldRing + renderWorldStat, worldsTileAction, renderWorldSections), and renders into
      the SAME #worldGrid mount so the existing delegation keeps working.
      See work/worlds-pager-edit-reference.html. ──────────────────────────────────────────── */
-  const WORLDS_TWO_COL_MIN = 320;        // pager width (px) at which tiles sit two-up
+  const WORLDS_TWO_COL_MIN = 480;        // pager width (px) at which tiles sit two-up
   const WORLDS_EDGE_ZONE = 54;           // px from the pager edge that arms a page flip
   const WORLDS_EDGE_DWELL = 500;         // ms of holding there before it flips
   const WORLDS_PAGE_SLOTS = 4;           // 2 columns × 2 rows of grid cells per page
@@ -5947,9 +5933,9 @@
   const worldsRecapOpen = {};        // tile key → rule id of the recap chip open in place (memory only: reset on reload / segment switch)
   function worldsSegment() { return worldLayoutState().segment; }
   function worldsSegmentType(seg) { return (seg || worldsSegment()) === "community" ? "community" : "personal"; }
-  function worldsSegmentTiles(seg) {
+  function worldsSegmentTiles(seg, tiles = buildWorldTiles()) {
     const type = worldsSegmentType(seg);
-    return buildWorldTiles().filter((t) => t.type === type && !worldIsArchived(worldTileKey(t)));
+    return tiles.filter((t) => t.type === type && !worldIsArchived(worldTileKey(t)));
   }
   function setWorldsSegment(seg) {
     if (WORLDS_SEGMENTS.indexOf(seg) === -1) return;
@@ -5986,22 +5972,14 @@
     const items = buildCheckinItems(w);
     return { total: rules.length, done: done, left: items.ask.length, ask: items.ask, world: w, rules: rules, skipped: skipped, values: values };
   }
-  function worldsSegmentSummary(seg) {
-    const tiles = worldsSegmentTiles(seg);
+  function worldsSegmentSummary(tiles) {
     const sum = { worlds: tiles.length, total: 0, done: 0, left: 0, pct: 0 };
-    tiles.forEach((t) => { const c = worldCheckinCounts(t); sum.total += c.total; sum.done += c.done; sum.left += c.left; });
+    tiles.forEach((t) => { const c = t.checkins; sum.total += c.total; sum.done += c.done; sum.left += c.left; });
     sum.pct = sum.total ? Math.round((sum.done / sum.total) * 100) : 0;
     return sum;
   }
 
-  // Two columns essentially everywhere — including phones, where the pair lands at ~165px each.
-  // That used to be too narrow to log from, which is why this once cut over to one column below
-  // 760px; the check-in's narrow variant (see the @container block in styles.css) now collapses
-  // each prompt to a one-tap button at that width, so the cutover is no longer needed and only
-  // the very smallest screens stack. Measured on the PAGER, not the window: the desktop sidebar
-  // eats ~290px, and measuring the window made tiles stack full-width on perfectly roomy screens.
-  // renderWorldGrid stamps the result on the mount so the CSS grid and the slot budget can never
-  // disagree about how many columns there are.
+  // Measure the pager, since the sidebar takes up part of wider screens.
   function worldsColumns() {
     const host = els.worldGrid;
     const w = (host && host.clientWidth) || window.innerWidth || document.documentElement.clientWidth || 0;
@@ -6141,7 +6119,7 @@
   function saveWorldLayout(next) {
     const segment = WORLDS_SEGMENTS.indexOf(next.segment) > -1 ? next.segment : worldLayoutState().segment;
     state.worldLayout = {
-      // {worldId, page, index} — size is NOT here: it lives in homeLayout.sizes (worldTileSize).
+      sizes: { ...worldLayout().sizes },
       entries: (next.entries || []).map((e, i) => ({
         worldId: String(e.worldId),
         page: numberOrDefault(e.page, 0), index: numberOrDefault(e.index, i),
@@ -6161,7 +6139,9 @@
     worldLayoutPushTimer = setTimeout(() => {
       const uid = state.account && state.account.userId;
       if (!uid) return;
-      Promise.resolve(window.PointwellSignals.saveWorldLayout(uid, state.worldLayout)).catch(() => {});
+      window.PointwellSignals.saveWorldLayout(uid, state.worldLayout).then((result) => {
+        if (result.error) showToast("Layout saved on this device. Couldn’t sync it yet.");
+      });
     }, 400);
   }
 
@@ -6176,9 +6156,8 @@
 
   /* Build the ordered, paged tile list: saved layout first (honouring page + index), then any
      world the layout hasn't seen yet appended at the end. Archived worlds drop out. */
-  function buildWorldsPages(segment) {
+  function buildWorldsPages(segment, tiles = worldsSegmentTiles(segment)) {
     const capacity = worldsSlotsPerPage();
-    const tiles = worldsSegmentTiles(segment);   // one segment at a time; pages are per segment
     const placed = tiles.slice().map((t) => {
       const key = worldTileKey(t);
       const e = worldLayoutEntry(key);
@@ -6239,7 +6218,7 @@
     // full Leaderboard module below instead, so the mini one is medium-only.
     const mini = community && !large ? worldMiniLbBody(t.community) : "";
     // Counted ONCE per tile: the ring, the stat line and the body all read the same numbers.
-    const counts = worldCheckinCounts(t);
+    const counts = t.checkins || worldCheckinCounts(t);
     // WIDGET RULE: a tile's size never changes, only its content does. PERSONAL: today's
     // check-ins as a list that fills the space between header and the "Done" footer and scrolls
     // inside the tile. COMMUNITY: the mini leaderboard, "✓ next" and "+N more" → the sheet.
@@ -7017,23 +6996,30 @@
     worldsSaveListScroll(mount);   // tile lists keep their place across the rebuild
     const seg = worldsSegment();
     const allTiles = buildWorldTiles();
-    const tiles = worldsSegmentTiles(seg);
+    // Fresh tiles per render. One calculation feeds the badges, summary and cards.
+    const groups = {};
+    WORLDS_SEGMENTS.forEach((id) => {
+      groups[id] = worldsSegmentTiles(id, allTiles);
+      groups[id].forEach((t) => { t.checkins = worldCheckinCounts(t); });
+    });
+    const tiles = groups[seg];
+    els.worldsEditPill.hidden = !tiles.length && !worldsEditMode;
     if (els.worldCount) els.worldCount.textContent = allTiles.length ? String(allTiles.length) : "";
-    const pages = buildWorldsPages(seg);
+    const pages = buildWorldsPages(seg, tiles);
     worldsPageCount = Math.max(1, pages.length);
     worldsPageIndex = Math.max(0, Math.min(worldsPageIndex, worldsPageCount - 1));
     worldsPageIndexBy[seg] = worldsPageIndex;
     worldsLastCols = worldsColumns();
-    const dots = worldsPageCount > 1
+    const dots = worldsPageCount > 1 && worldsPageCount <= 7
       ? pages.map((_, i) => `<button class="worlds-dot${i === worldsPageIndex ? " is-on" : ""}" type="button"
           aria-current="${i === worldsPageIndex ? "true" : "false"}" aria-label="Go to page ${i + 1} of ${worldsPageCount}" data-worlds-dot="${i}"></button>`).join("")
       : "";
     // Dots + chevrons only when there is more than one page. "+ New world" sits in the caption
     // row above the tiles and carries the segment, so Build starts in that audience (openAddWorld).
     const nav = tiles.length && worldsPageCount > 1 ? `<div class="worlds-nav">
-          <button class="worlds-chev" type="button" data-worlds-prev aria-label="Previous page">‹</button>
-          <div class="worlds-dots" role="group" aria-label="World pages">${dots}</div>
-          <button class="worlds-chev" type="button" data-worlds-next aria-label="Next page">›</button>
+          <button class="worlds-chev" type="button" data-worlds-prev aria-label="Previous page"${worldsPageIndex === 0 ? " disabled" : ""}>${svgIcon("chevron-left", "icon-sm")}</button>
+          <div class="worlds-dots" role="group" aria-label="World pages">${dots || `<span data-worlds-page>${worldsPageIndex + 1} / ${worldsPageCount}</span>`}</div>
+          <button class="worlds-chev" type="button" data-worlds-next aria-label="Next page"${worldsPageIndex === worldsPageCount - 1 ? " disabled" : ""}>${svgIcon("chevron-right", "icon-sm")}</button>
         </div>` : "";
     mount.classList.add("is-pager");
     mount.classList.toggle("is-editing", worldsEditMode);
@@ -7067,9 +7053,10 @@
       : renderWorldsEmpty(seg);
     mount.innerHTML = `
       ${banner}
-      ${renderWorldsToggle(seg)}
+      ${renderWorldsToggle(seg, groups)}
       <div class="worlds-seg-view${worldsSwitchAnim ? " is-in" : ""}" data-worlds-seg-view="${seg}">
-        ${seg === "community" ? renderWorldsCommunitiesLead(tiles) : renderWorldsPersonalHero(tiles)}
+        ${worldsEditMode ? "" : renderTodayHero(pages.flat().map(p => p.tile), seg)}
+        ${seg === "community" ? renderWorldsCommunitiesLead(tiles) : tiles.length ? `<div class="worlds-cap"><span>My goals <i>${tiles.length}</i></span><button class="worlds-new" type="button" data-world-add="personal">+ New goal</button>${worldsCoachButton()}</div>` : ""}
         ${nav}
         ${pager}
         ${hiddenRow}
@@ -7089,31 +7076,55 @@
 
   // The segmented toggle. Each side carries a live count: "N left" (check-ins still asked in
   // that segment) or ✓ when everything there is logged; nothing when the segment has no worlds.
-  function renderWorldsToggle(seg) {
+  function renderWorldsToggle(seg, groups) {
     const btn = (id, icon, label) => {
-      const s = worldsSegmentSummary(id);
-      const ct = !s.worlds ? "" : (s.left ? s.left + " left" : "✓");
+      const s = worldsSegmentSummary(groups[id]);
+      const ct = !s.total ? "" : (s.left ? s.left + " left" : "✓");
       const on = seg === id;
       return `<button type="button" class="segmented-button${on ? " active" : ""}" role="tab" aria-selected="${on ? "true" : "false"}" data-worlds-seg="${id}">
-          <span class="ws-ic" aria-hidden="true">${icon}</span>${label}${ct ? `<span class="ws-ct" aria-label="${s.left ? s.left + " check-ins left" : "all logged today"}">${ct}</span>` : ""}
+          <span class="ws-ic" aria-hidden="true">${icon}</span>${label}${ct ? `<span class="ws-ct" aria-label="${s.left ? plural(s.left, "check-in") + " left" : "all logged today"}">${ct}</span>` : ""}
         </button>`;
     };
     // Line icons (stroke: currentColor), so they take the button's own colour — dim when inactive,
     // dark on the mint active side — instead of emoji that ignore it.
-    return `<div class="segmented worlds-seg" role="tablist" aria-label="Personal or community worlds">${btn("personal", svgIcon("user", "icon-sm"), "Personal")}${btn("community", svgIcon("users", "icon-sm"), "Communities")}</div>`;
+    return `<div class="segmented worlds-seg" role="tablist" aria-label="Personal or community worlds">${btn("community", svgIcon("users", "icon-sm"), "Communities")}${btn("personal", svgIcon("user", "icon-sm"), "Personal")}</div>`;
   }
   function worldsCoachButton() {
     const nudges = coachActiveNudgeCount();
     return `<button type="button" class="today-coach${nudges ? " has-nudges" : ""}" data-coach-open aria-label="Open Coach">${svgIcon("sparkle", "icon-xs")}<span data-coach-count>${nudges ? nudges : ""}</span></button>`;
   }
-  // PERSONAL hero: ONE combined ring = share of today's check-ins across your personal worlds
-  // (never a points sum), the best current streak among them (same math as the detail pages,
-  // same milestone celebration the old Today card ran), and a tap-to-expand per-world breakdown.
-  function renderWorldsPersonalHero(tiles) {
+  // A check means activity on that date, not a daily goal or a sum of
+  // incompatible points. Only count worlds visible in the selected segment.
+  function renderCheckinWeek(tiles, seg) {
+    const ids = new Set(tiles.map(t => t.id));
+    const active = new Set();
+    const entries = seg === "community" ? state.communityEntries : [...(state.entries || []), ...(state.quickEntries || [])];
+    (entries || []).forEach((entry) => {
+      if (seg === "community") {
+        if (!ids.has(entry.communityId) || entry.userId !== "me") return;
+      } else if (!ids.has(entrySystemId(entry))) return;
+      const day = entryDateKey(entry);
+      if (day < todayIso && (entry.amount > 0 || Object.values(entry.values || {}).some(v => v > 0))) active.add(day);
+    });
+    if (tiles.some(t => t.checkins.done)) active.add(todayIso);
+    return `<div class="pw-week" role="list" aria-label="Days with activity this week">${currentWeekDateKeys().map((day) => {
+      const hit = active.has(day) && day <= todayIso;
+      const text = hit ? "activity logged" : day > todayIso ? "upcoming" : "no activity";
+      return `<span role="listitem" class="${day === todayIso ? "current" : ""} ${hit ? "hit" : ""}" aria-label="${formatDate(day)}, ${text}">
+        ${formatWeekday(day)}<b>${hit ? svgIcon("check", "icon-xs") : Number(day.slice(-2))}</b></span>`;
+    }).join("")}</div>`;
+  }
+
+  function renderTodayHero(tiles, seg) {
     if (!tiles.length) return "";
-    const s = worldsSegmentSummary("personal");
+    const s = worldsSegmentSummary(tiles);
+    const next = tiles.find(t => t.checkins.ask.length);
+    const nextAction = next ? `<button type="button" class="pw-next" data-wt-sheet="${escapeHtml(worldTileKey(next))}" aria-haspopup="dialog">
+      <span class="pw-next-symbol">${svgIcon("arrow-right", "icon-sm")}</span>
+      <span><small>Next up · ${escapeHtml(next.name)}</small><strong>${escapeHtml(next.checkins.ask[0].rule.label || "Check in")}</strong></span>
+      <span>Review</span></button>` : "";
     let best = { streak: 0, ctx: null };
-    tiles.forEach((t) => {
+    if (seg === "personal") tiles.forEach((t) => {
       const sys = (state.systems || []).find((x) => x.id === t.id);
       if (!sys) return;
       const ctx = { type: "personal", id: t.id, system: sys };
@@ -7124,25 +7135,24 @@
     const key = best.ctx ? "personal:" + best.ctx.id : "";
     const celebrating = !!key && streakCelebrateKey === key; if (celebrating) streakCelebrateKey = "";
     const rows = tiles.map((t) => {
-      const c = worldCheckinCounts(t);
+      const c = t.checkins;
       const pct = c.total ? Math.round((c.done / c.total) * 100) : 0;
-      return `<div class="wh-row"><span class="wh-rn">${escapeHtml(t.name)}</span><span class="wh-bar" aria-hidden="true"><i style="width:${pct}%"></i></span><span class="wh-rp">${escapeHtml(formatPoints(t.myPoints))} / ${escapeHtml(formatPoints(t.target))} pts</span></div>`;
+      return `<button type="button" class="wh-row" data-wt-sheet="${escapeHtml(worldTileKey(t))}" aria-haspopup="dialog"><span class="wh-rn">${escapeHtml(t.name)}</span><span class="wh-bar" aria-hidden="true"><i style="width:${pct}%"></i></span><span class="wh-rp">${c.done}/${c.total} · ${escapeHtml(formatPoints(t.myPoints))} pts${svgIcon("chevron-right", "icon-xs")}</span></button>`;
     }).join("");
-    const worldsWord = tiles.length === 1 ? "world" : "worlds";
     return `<div class="wh-wrap${worldsHeroOpen ? " is-open" : ""}${celebrating ? " is-celebrating" : ""}">
         <div class="wh" role="button" tabindex="0" data-worlds-hero aria-expanded="${worldsHeroOpen ? "true" : "false"}" aria-controls="worldsHeroBrk"
           aria-label="Your goals today: ${s.done} of ${s.total} check-ins done. Show the per-world breakdown">
           <div class="wh-ring" aria-hidden="true"><svg viewBox="0 0 44 44"><circle class="wpr-track" cx="22" cy="22" r="20"></circle><circle class="wpr-arc" cx="22" cy="22" r="20" pathLength="100" style="stroke-dashoffset:${100 - s.pct}"></circle></svg><b>${s.pct}%</b></div>
           <div class="wh-x">
-            <div class="wh-title">Your goals today</div>
-            <div class="wh-sub">${s.done} of ${s.total} check-ins · ${tiles.length} personal ${worldsWord}</div>
-            <span class="wh-streak">${svgIcon("flame", "icon-xs")}${best.streak > 0 ? best.streak + "-day streak" : "Log today to start a streak"}</span>
+            <div class="wh-sub">${formatWeekday(todayIso)}, ${formatDate(todayIso)}${best.streak ? `<span class="wh-streak">${svgIcon("flame", "icon-xs")}${best.streak}d</span>` : ""}</div>
+            <div class="wh-title">${s.total && s.total === s.done ? "All checked in" : s.total ? s.done + " of " + s.total + " checked in" : "No check-ins due"}</div>
+            <span class="wh-detail">${worldsHeroOpen ? "Hide details" : "View progress"} <span class="wh-chev" aria-hidden="true">⌄</span></span>
           </div>
-          <span class="wh-chev" aria-hidden="true">⌄</span>
         </div>
-        <div class="wh-brk" id="worldsHeroBrk" aria-hidden="${worldsHeroOpen ? "false" : "true"}"><div class="wh-brk-in"><div class="wh-brk-rows">${rows}</div></div></div>
-      </div>
-      <div class="worlds-cap"><span>Your worlds <i>${tiles.length}</i></span><button class="worlds-new" type="button" data-world-add="personal">+ New world</button>${worldsCoachButton()}</div>`;
+        <div class="wh-brk" id="worldsHeroBrk"${worldsHeroOpen ? "" : " inert"} aria-hidden="${!worldsHeroOpen}"><div class="wh-brk-in"><div class="wh-brk-rows">${rows}</div></div></div>
+        ${renderCheckinWeek(tiles, seg)}
+        ${nextAction}
+      </div>`;
   }
   // Expand / collapse the hero breakdown in place (no re-render, so nothing jumps).
   function toggleWorldsHero() {
@@ -7151,6 +7161,7 @@
     if (!wrap) return;
     wrap.classList.toggle("is-open", worldsHeroOpen);
     const btn = wrap.querySelector("[data-worlds-hero]");
+    if (btn) btn.querySelector(".wh-detail").firstChild.textContent = worldsHeroOpen ? "Hide details " : "View progress ";
     if (btn) btn.setAttribute("aria-expanded", worldsHeroOpen ? "true" : "false");
     const brk = wrap.querySelector(".wh-brk");
     if (brk) brk.setAttribute("aria-hidden", worldsHeroOpen ? "false" : "true");
@@ -7159,8 +7170,8 @@
   function renderWorldsCommunitiesLead(tiles) {
     if (!tiles.length) return "";
     const strip = renderWorldsPeopleStrip();
-    return `${strip ? `<div class="worlds-cap"><span>Your people today</span><em>share of check-ins</em>${worldsCoachButton()}</div>${strip}` : ""}
-      <div class="worlds-cap"><span>Your communities <i>${tiles.length}</i></span><button class="worlds-new" type="button" data-world-add="community">+ New world</button>${strip ? "" : worldsCoachButton()}</div>`;
+    return `${strip ? `<div class="worlds-cap"><span>Friends today</span>${worldsCoachButton()}</div>${strip}` : ""}
+      <div class="worlds-cap"><span>My communities <i>${tiles.length}</i></span><button class="worlds-new" type="button" data-world-add="community">+ New group</button>${strip ? "" : worldsCoachButton()}</div>`;
   }
   // Nothing in this segment yet → one clear next step (the CTAs route through openAddWorld with
   // the segment's audience preselected; "Find communities" is the existing finder).
@@ -7169,10 +7180,16 @@
       return `<div class="worlds-empty">${emptyState("Create or join a community to see your people's progress here.",
         { label: "Create a community", action: "new-world-community" }, { label: "Find communities", action: "find-worlds" })}</div>`;
     }
-    return `<div class="worlds-empty">${emptyState("Set a personal goal — a world only you can see.", { label: "Set a personal goal", action: "new-world-personal" })}</div>`;
+    return `<div class="worlds-empty">${emptyState("What would you like to do more often? Start with one goal and give it points.", { label: "Build my first goal", action: "new-world-personal" })}</div>`;
   }
 
   function syncWorldsDots() {
+    const prev = els.worldGrid.querySelector("[data-worlds-prev]");
+    const next = els.worldGrid.querySelector("[data-worlds-next]");
+    const page = els.worldGrid.querySelector("[data-worlds-page]");
+    if (prev) prev.disabled = worldsPageIndex === 0;
+    if (next) next.disabled = worldsPageIndex === worldsPageCount - 1;
+    if (page) page.textContent = (worldsPageIndex + 1) + " / " + worldsPageCount;
     Array.from(document.querySelectorAll("[data-worlds-dot]")).forEach((d, i) => {
       d.classList.toggle("is-on", i === worldsPageIndex);
       d.setAttribute("aria-current", i === worldsPageIndex ? "true" : "false");
@@ -8175,7 +8192,7 @@
     renderWorldGrid();
     // The streak lives in the Personal hero (renderWorldsPersonalHero); the old Today/streak card
     // is gone from this screen. The desktop sidebar modules it used to refresh still need a tick.
-    try { renderSidebarModules(); } catch (e) { /* sidebar modules are desktop sugar */ }
+    if (window.matchMedia("(min-width: 1051px)").matches) renderSidebarModules();
 
     // Default analytics visibility; updateDashboardComputed() flips these for the
     // action-first empty state (and the no-system branch below leaves them visible).
@@ -8412,6 +8429,7 @@
         autoSaveToday(selected);
         saveState();
         render();
+        if (selected.visibility === "public") syncPublicSystem(selected.id);
         showToast("Rule removed");
       });
     });
@@ -8424,6 +8442,7 @@
         autoSaveToday(selected);
         saveState();
         render();
+        if (selected.visibility === "public") syncPublicSystem(selected.id);
         showToast("Calculated total removed");
       });
     });
@@ -8654,9 +8673,12 @@
   function rememberSearch(q) {
     q = String(q || "").trim(); if (q.length < 2) return;
     recentSearches = [q].concat(recentSearches.filter((x) => x.toLowerCase() !== q.toLowerCase())).slice(0, 6);
-    try { localStorage.setItem("pointwell-recent-searches", JSON.stringify(recentSearches)); } catch (e) { /* ignore */ }
+    try { localStorage.setItem("pointwell-recent-searches:" + (state.account?.userId || "local"), JSON.stringify(recentSearches)); } catch (e) { /* ignore */ }
   }
-  try { recentSearches = JSON.parse(localStorage.getItem("pointwell-recent-searches") || "[]").slice(0, 6); } catch (e) { recentSearches = []; }
+  function loadRecentSearches(uid) {
+    try { recentSearches = JSON.parse(localStorage.getItem("pointwell-recent-searches:" + uid) || "[]").slice(0, 6); } catch (e) { recentSearches = []; }
+  }
+  if (!usesAccounts) loadRecentSearches("local");
   function renderSearchPrefill() {
     const mayKnow = worldsPeopleToday().filter((p) => !p.isMe && !p.isFriend && p.userId).slice(0, 5);
     const people = mayKnow.map((p) => `<div class="pp-row"><button type="button" class="pp-open" data-worlds-person-open="${escapeHtml(p.id)}" aria-label="Open ${escapeHtml(p.name)}">${worldsPersonRing(p, "sm")}<span class="pp-who"><strong>${escapeHtml(p.name)}</strong><small>${p.worlds.map((w) => escapeHtml(w.name)).join(" · ")}</small></span></button><button type="button" class="pp-follow" data-people-follow="${escapeHtml(String(p.userId))}">Follow</button></div>`).join("");
@@ -8797,31 +8819,13 @@
     }
   }
 
-  // Build-row icon tile: a category glyph on a tinted gradient (public → green, study-ish →
-  // study = teal-blue, else green-blue). Presentational only — mirrors work/your-builds-redesign.html.
-  function buildIconStyle(category, isPublic) {
-    const c = String(category || "").toLowerCase();
-    let glyph = "🎯";
-    if (/fit|gym|lift|strength|workout|exercise/.test(c)) glyph = "🏋️";
-    else if (/study|academ|school|learn|read|book|class/.test(c)) glyph = "📚";
-    else if (/well|health|lifestyle|mind|habit|balance/.test(c)) glyph = "🌱";
-    else if (/nutri|diet|food|eat|meal/.test(c)) glyph = "🥗";
-    else if (/sleep|rest|recovery/.test(c)) glyph = "😴";
-    else if (/run|cardio|walk|step|mile/.test(c)) glyph = "🏃";
-    else if (/money|financ|budget|spend|save|cash/.test(c)) glyph = "💰";
-    else if (/work|product|focus|deep|career/.test(c)) glyph = "💻";
-    const study = /study|academ|school|learn|read|book|class/.test(c);
-    const bg = isPublic
-      ? "linear-gradient(135deg, #2f7a5c, #244a6e)"
-      : (study ? "linear-gradient(135deg, #123128, #243a52)" : "linear-gradient(135deg, #1e3a30, #243a52)");
-    return { glyph, bg };
-  }
+  let buildFilter = "all";
 
   // One compact build row: icon + name + visibility pill + meta + a primary Edit + a ⋯ menu.
   function buildRowShell(opts) {
     return `
       <div class="ybuild-row${opts.isPublic ? " is-public" : ""}" ${opts.rootAttr}>
-        <div class="ybuild-icon" style="background:${opts.icon.bg}" aria-hidden="true">${opts.icon.glyph}</div>
+        <div class="ybuild-icon" aria-hidden="true">${opts.icon}</div>
         <div class="ybuild-main">
           <div class="ybuild-titlerow">
             <strong class="ybuild-name">${escapeHtml(opts.name)}</strong>
@@ -8841,11 +8845,11 @@
     return buildRowShell({
       rootAttr: `data-system-id="${id}"`,
       isPublic: visibility === "public",
-      icon: buildIconStyle(system.category, visibility === "public"),
+      icon: ruleIconSvg([system.title, system.category, system.rules[0]?.label].join(" ")),
       name: system.title || "Untitled system",
       pillClass: visibility,
       pillLabel: capitalize(visibility),
-      meta: `${system.category || "No category yet"} · ${plural(system.rules.length, "rule")}`,
+      meta: `Personal · ${plural(system.rules.length, "rule")}`,
       editAttr: `data-edit-system-id="${id}"`,
       menuItems: `
         <button class="ybuild-menu-item" type="button" role="menuitem" data-turn-community-id="${id}"><span aria-hidden="true">${svgIcon("users", "icon-xs")}</span> Invite people</button>
@@ -8860,11 +8864,11 @@
     return buildRowShell({
       rootAttr: `data-community-id="${id}"`,
       isPublic,
-      icon: { glyph: "👥", bg: isPublic ? "linear-gradient(135deg, #2f7a5c, #244a6e)" : "linear-gradient(135deg, #1e3a30, #243a52)" },
+      icon: svgIcon("users", "icon-sm"),
       name: community.name || "Community",
       pillClass: isPublic ? "public" : (visibility === "request_to_join" ? "request" : "private"),
       pillLabel: visibilityLabel(visibility),
-      meta: `${visibilityLabel(visibility)} · ${plural(getCommunityMemberCount(community), "member")}`,
+      meta: `${plural(getCommunityMemberCount(community), "member")} · ${plural(community.system.rules.length, "rule")}`,
       editAttr: `data-edit-community-id="${id}"`,
       menuItems: `<button class="ybuild-menu-item" type="button" role="menuitem" data-open-community-id="${id}"><span aria-hidden="true">↗</span> Open</button>`
     });
@@ -8876,8 +8880,22 @@
     if (!els.buildYourBuildsList) return;
     const systems = state.systems || [];
     const communities = Array.isArray(state.communities) ? state.communities : [];
-    const rows = systems.map(renderYourBuildSystemRow).join("") + communities.map(renderYourBuildCommunityRow).join("");
-    els.buildYourBuildsList.innerHTML = rows || emptyState("Nothing yet — describe a goal above to build your first one.");
+    const filters = systems.length && communities.length ? [
+      ["all", "All", systems.length + communities.length],
+      ["personal", "Personal", systems.length], ["community", "Communities", communities.length]
+    ] : [];
+    if (!filters.length) buildFilter = "all";
+    const tabs = filters.length ? `<div class="pw-filters" role="group" aria-label="Filter goals">${filters.map(([key, name, count]) =>
+      `<button type="button" data-build-filter="${key}" aria-pressed="${buildFilter === key}">${name} <span>${count}</span></button>`).join("")}</div>` : "";
+    const rows = (buildFilter === "community" ? "" : systems.map(renderYourBuildSystemRow).join("")) +
+      (buildFilter === "personal" ? "" : communities.map(renderYourBuildCommunityRow).join(""));
+    const list = els.buildYourBuildsList;
+    list.innerHTML = tabs + (rows || emptyState("Describe a goal above to build your first one."));
+    list.querySelectorAll("[data-build-filter]").forEach(button => button.addEventListener("click", () => {
+      buildFilter = button.dataset.buildFilter;
+      renderBuildYourBuilds();
+      list.querySelector('[data-build-filter="' + buildFilter + '"]').focus({ preventScroll: true });
+    }));
     if (els.buildYourBuildsCount) els.buildYourBuildsCount.textContent = String(systems.length + communities.length);
     bindBuildCardActions(els.buildYourBuildsList);
     bindYourBuildsMenus(els.buildYourBuildsList);
@@ -8998,11 +9016,11 @@
     if (/step|walk/.test(s)) return "steps";
     if (/gym|lift|workout|strength|muscle/.test(s)) return "barbell";
     if (/sleep|bed|rest/.test(s)) return "moon";
-    if (/study|read|learn|class|exam|focus/.test(s)) return "book";
+    if (/study|read|learn|class|exam|focus|academ/.test(s)) return "book";
     if (/protein|eat|meal|cal|food|diet/.test(s)) return "food";
     if (/water|hydrat|drink/.test(s)) return "droplet";
     if (/cycle|bike|ride/.test(s)) return "bike";
-    if (/meditat|mindful|calm/.test(s)) return "leaf";
+    if (/meditat|mindful|calm|wellness|lifestyle/.test(s)) return "leaf";
     if (/money|budget|save|spend/.test(s)) return "coins";
     return "target";
   }
@@ -9522,10 +9540,22 @@
       ]
     },
     {
+      key: "running",
+      category: "Running",
+      name: "Running routine",
+      keywords: ["run", "running", "jog", "5k", "10k run", "marathon"],
+      explanation: "Log a run or walk on the days you get out. You can change the points and distances to suit your routine.",
+      rules: [
+        { label: "Go for a run", category: "Running", unit: "done", style: "yesNo", points: 3, tier: "core" },
+        { label: "Distance covered", category: "Running", unit: "km", style: "every", every: 1, points: 1, tier: "core" },
+        { label: "Cool-down walk", category: "Running", unit: "done", style: "yesNo", points: 1, tier: "extra" }
+      ]
+    },
+    {
       key: "fitness",
       category: "Fitness",
-      name: "Body Recomposition Plan",
-      keywords: ["fitness", "gym", "lift", "lifting", "workout", "strength", "muscle", "steps", "walk", "run", "running", "cardio", "weight", "exercise", "training", "recomp"],
+      name: "Movement and strength",
+      keywords: ["fitness", "gym", "lift", "lifting", "workout", "strength", "muscle", "steps", "walk", "cardio", "weight", "exercise", "training", "recomp"],
       explanation: "This plan combines training, daily movement, and recovery because progress comes from consistent lifting, steady activity, and enough sleep — not any single metric.",
       rules: [
         { label: "Lifting session", category: "Fitness", unit: "sessions", style: "yesNo", points: 2, tier: "core" },
@@ -10439,6 +10469,7 @@
     saveState();
     render();
     scrollSystemsListToTop();
+    if (system.visibility === "public") syncPublicSystem(system.id);
     showToast("Reward system complete");
   }
 
@@ -10527,27 +10558,35 @@
       : state.communities.slice();
 
     if (!state.communities.length) {
-      els.communityList.innerHTML = emptyState("No communities yet.");
+      els.communityList.innerHTML = emptyState("Track a goal with friends and see how everyone’s doing.", { label: "Find a community", action: "find-worlds" });
     } else if (!matches.length) {
       els.communityList.innerHTML = emptyState("No communities match your search.");
     } else {
       // Active = has members active today (or a real-sized group); dormant ones drop
       // under a subtle INACTIVE heading as compact rows.
-      const active = matches.filter((community) => !communityIsDormant(community));
-      const inactive = matches.filter((community) => communityIsDormant(community));
+      const active = [], inactive = [];
+      const activity = communityActivityToday();
+      matches.forEach(community => (!activity.has(community.id) && getCommunityMemberCount(community) <= 2 ? inactive : active).push(community));
+      active.sort((a, b) => (activity.get(b.id)?.size || 0) - (activity.get(a.id)?.size || 0));
       let html = "";
       if (active.length) {
-        html += `<div class="community-grid">${active.map(renderCommunityCard).join("")}</div>`;
+        html += `<div class="community-grid">${active.map(c => renderCommunityCard(c, activity.get(c.id)?.size || 0)).join("")}</div>`;
       }
       if (inactive.length) {
         // Dormant communities are collapsed behind a tappable header by default; the
         // open/closed choice persists in state.inactiveCommunitiesOpen.
-        const open = !!state.inactiveCommunitiesOpen;
+        const open = !!filter || !!state.inactiveCommunitiesOpen;
+        if (!active.length && !filter) html += `
+          <section class="pw-quiet">
+            <strong>Quiet so far today</strong>
+            <p>Start a conversation in one of your communities.</p>
+            <button type="button" class="pw-compose-btn" data-group-post>${svgIcon("edit", "icon-sm")} New post</button>
+          </section>`;
         html += `
           <div class="community-inactive">
-            <button type="button" class="community-inactive-toggle" data-toggle-inactive aria-expanded="${open ? "true" : "false"}">
-              <span class="community-inactive-label">Inactive (${inactive.length})</span>
-              <span class="community-inactive-caret" aria-hidden="true">${open ? "▴" : "▾"}</span>
+            <button type="button" class="community-inactive-toggle" data-toggle-inactive${filter ? " disabled" : ""} aria-expanded="${open ? "true" : "false"}">
+              <span class="community-inactive-label">${filter ? "Matches" : "Inactive"} (${inactive.length})</span>
+              <span class="community-inactive-caret" aria-hidden="true">${svgIcon("chevron-down", "icon-sm")}</span>
             </button>
             <div class="community-inactive-list"${open ? "" : " hidden"}>${inactive.map(renderCommunityInactiveRow).join("")}</div>
           </div>`;
@@ -10557,16 +10596,12 @@
 
     Array.from(els.communityList.querySelectorAll("[data-community-id]")).forEach((button) => {
       button.addEventListener("click", () => {
-        state.selectedCommunityId = button.dataset.communityId;
         state.communityDraftInputs = {};
-        state.worldDetailType = "community";
-        state.activeView = "community-detail";
-        saveState();
-        render();
-        window.scrollTo({ top: 0, left: 0, behavior: "auto" });
+        openWorldActivity(button.dataset.communityId);
       });
     });
 
+    els.communityList.querySelector("[data-group-post]")?.addEventListener("click", () => openPostComposer({ chooseGroups: true }));
     const inactiveToggle = els.communityList.querySelector("[data-toggle-inactive]");
     if (inactiveToggle) {
       inactiveToggle.addEventListener("click", () => {
@@ -10576,7 +10611,7 @@
       });
     }
 
-    renderCommunityDetail();
+    if (state.activeView === "community-detail") renderCommunityDetail();
   }
 
   // ── Recent activity feed (the Feed tab) — Instagram-style posts ─────────────
@@ -10996,9 +11031,9 @@
     els.communityFeed.innerHTML = feedItems.length
       ? `<div class="community-feed-list">${feedItems.map(renderFeedPost).join("")}</div>`
       : emptyState(
-          "Only shared posts show here. Share your day from any world's Activity.",
+          "Your feed starts with people you follow. Share a photo or a note when you’re ready.",
           { label: "Find people", action: "find-friends", icon: "users" },
-          { label: "Open a world", action: "find-worlds" });
+          { label: "Find a community", action: "find-worlds" });
     bindEntryPhotos(els.communityFeed);
     bindFeedDelegation();
     restoreFeedDrafts(els.communityFeed, drafts);
@@ -11743,14 +11778,17 @@
 
   // My own profile-target posts: the Friends feed includes me, and shared_from tells each Activity
   // item / tile whether its day is already on the Feed. One read; also refreshed after a share.
+  let profilePostRead = 0;
   async function loadMyProfilePosts() {
-    myProfilePostItems = [];
-    mySharedPosts = {};
+    const read = ++profilePostRead;
     const uid = state.account && state.account.userId;
     const S = window.PointwellSignals;
     if (!signalsReady() || !uid || !S || typeof S.fetchProfilePostsV2 !== "function") return;
     try {
       const rows = (await S.fetchProfilePostsV2(uid, 40)) || [];
+      if (read !== profilePostRead || state.account?.userId !== uid) return;
+      myProfilePostItems = [];
+      mySharedPosts = {};
       rows.forEach((r) => {
         if (!r || !r.post || r.post.kind === "activity" || r.post.kind === "message") return;
         const item = buildFeedItemForPost(r.post, null, { communityId: null, points: r.points });
@@ -11911,6 +11949,13 @@
   }
   function onShareSheetKey(e) { if (e.key === "Escape" && !(shareSheet && shareSheet.posting)) closeShareSheet(); }
 
+  function syncShareAction(back) {
+    const s = shareSheet;
+    const ready = s.caption.trim() || (s.mode === "photo" && (s.file || s.src.photoPath));
+    back.querySelector("[data-share-post]").disabled = s.posting || !ready;
+    back.querySelector(".share-hint").hidden = !!ready;
+  }
+
   function renderShareSheet() {
     const s = shareSheet;
     if (!s) return;
@@ -11923,12 +11968,14 @@
       back.addEventListener("click", onShareSheetClick);
       back.addEventListener("input", (e) => {
         const ta = e.target.closest("[data-share-caption]");
-        if (ta && shareSheet) { shareSheet.caption = ta.value; if (shareSheet.error) { shareSheet.error = ""; const m = back.querySelector(".share-msg"); if (m) m.remove(); } }
+        if (!ta || !shareSheet) return;
+        shareSheet.caption = ta.value;
+        syncShareAction(back);
+        if (shareSheet.error) { shareSheet.error = ""; back.querySelector(".share-msg")?.remove(); }
       });
     }
     const world = escapeHtml(s.src.worldName || (s.snapshot && s.snapshot.world) || "this world");
     const hasSrcPhoto = !!s.src.photoPath;
-    const hasPhoto = !!(s.file || hasSrcPhoto);
     const card = s.snapshot ? renderShareStatCard(s.snapshot) : "";
     let media = "";
     if (s.mode === "photo") {
@@ -11949,7 +11996,7 @@
           <button type="button" class="post-overlay-close" data-share-close aria-label="Close"${busy ? " disabled" : ""}>✕</button>
         </div>
         <div class="post-overlay-scroll share-body">
-          <p class="share-note">A new post made from ${escapeHtml(s.src.date === getTodayKey() ? "today" : activityDayLabel(s.src.date || ""))} in <b>${world}</b>. No points change, and comments in ${world} stay in ${world}.</p>
+          <p class="share-note">Share an update from <b>${world}</b>. Points won’t change. Group comments stay in the group.</p>
           ${media}
           <div class="share-seg" role="group" aria-label="Post media">
             <button type="button" class="share-seg-btn${s.mode === "card" ? " is-on" : ""}" data-share-mode="card" aria-pressed="${s.mode === "card" ? "true" : "false"}">Stat card</button>
@@ -11960,9 +12007,10 @@
           <div class="share-vis">${escapeHtml(shareVisibilityText())}</div>
           ${s.error ? `<div class="share-msg act-msg is-err" role="alert">${escapeHtml(s.error)}</div>` : ""}
           <button type="button" class="share-cta" data-share-post${busy ? " disabled" : ""}>${busy ? "Posting…" : "Post to Feed"}</button>
-          ${hasPhoto ? "" : `<p class="share-hint">A stat card alone isn't a post — add a caption or a photo.</p>`}
+          <p class="share-hint">Add a caption or photo to share your stats.</p>
         </div>
       </div>`;
+    syncShareAction(back);
     bindEntryPhotos(back);   // ✕ / backdrop / Escape / hardware Back close the sheet
   }
 
@@ -12045,7 +12093,7 @@
   // Nothing here reaches the main Feed: anchors live in communityActivityByCommunity, never in
   // communityPostsByCommunity. See work/community-activity-reference.html (screens 1–2).
   let communityActivityByCommunity = {};     // communityId -> [anchor feed items] (kind 'activity' posts)
-  let activityDraft = { text: "", photo: null, attach: true, error: "", communityId: "" }; // the message box (transient, per world)
+  let activityDraft = { text: "", photo: null, attach: false, error: "", communityId: "" }; // the message box (transient, per world)
   let activityPosting = false;
   let activityFocus = null;                   // one-shot after opening a world: { communityId, compose, postId }
   let activityHighlightId = "";               // the item to outline briefly (set by consumeActivityFocus; survives re-renders)
@@ -12238,12 +12286,12 @@
     const delLabel = (entry.activityAnchor || entry.activityMessage) ? (a.kind === "message" ? "Delete message" : "Delete note") : "Delete post";
     const delBtn = canDelete ? `<button type="button" class="act-btn act-del" data-feed-delete="${escapeHtml(id)}" aria-label="${delLabel}">${svgIcon("trash", "icon-xs")}</button>` : "";
     // Share to Feed (mine only): already shared → "On Feed ✓" opens the Feed post; a + composer post
-    // that also went to my profile is one public thread already → "On Feed · public".
+    // that also went to my profile is already on Feed.
     let shareBtn = "";
     if (isMe && canReact) {
       const feedId = mySharedPosts[id] || "";
       if (feedId) shareBtn = `<button type="button" class="act-btn act-share is-on" data-act-open-feed="${escapeHtml(feedId)}" aria-label="Open the Feed post">On Feed ✓</button>`;
-      else if (entry.hasProfileTarget) shareBtn = `<button type="button" class="act-btn act-share is-on" data-act-open-feed="${escapeHtml(id)}" aria-label="Open the Feed post">On Feed · public</button>`;
+      else if (entry.hasProfileTarget) shareBtn = `<button type="button" class="act-btn act-share is-on" data-act-open-feed="${escapeHtml(id)}" aria-label="Open the Feed post">On Feed ✓</button>`;
       else shareBtn = `<button type="button" class="act-btn act-share" data-act-share="${escapeHtml(id)}">${FEED_SHARE_SVG}Share to Feed</button>`;
     }
     return `
@@ -12375,7 +12423,7 @@
   // ── Lock line, About, focus one-shot ──
   function renderCommunityLockLine(world) {
     if (!els.communityLockLine) return;
-    els.communityLockLine.textContent = "🔒 Only members of " + ((world && world.name) || "this world") + " can see this";
+    els.communityLockLine.textContent = "Members of " + ((world && world.name) || "this community") + " can see Activity.";
   }
   function openCommunityAbout() { state.communityHubTab = "about"; saveState(); renderCommunityDetail(); }
 
@@ -12384,7 +12432,10 @@
   function openWorldActivity(communityId, opts) {
     if (!(state.communities || []).some((c) => c.id === communityId)) { showToast("You're no longer in that world"); return; }
     activityFocus = Object.assign({ communityId: communityId }, opts || {});
-    if (activityFocus.compose) activityDraft.attach = true;
+    if (activityFocus.compose) {
+      if (activityDraft.communityId !== communityId) resetActivityDraft(communityId);
+      activityDraft.attach = true;
+    }
     state.communityHubTab = "feed";
     openWorldCommunity(communityId);
   }
@@ -12512,15 +12563,13 @@
     if (els.worldIconFallback) els.worldIconFallback.textContent = (getInitials(world.name) || "W").slice(0, 2);
     if (els.worldSubtitle) {
       if (personal) {
-        const streak = worldPersonalStreak(world.system);
-        els.worldSubtitle.textContent = streak > 0 ? `Personal · 🔥 ${streak}-day streak` : "Personal";
+        els.worldSubtitle.textContent = "Personal goal";
       } else {
         const vis = communityVisibility(world.community);
-        const lock = vis === "public" ? "🌐" : (vis === "request_to_join" ? "🙋" : "🔒");
-        els.worldSubtitle.textContent = `${lock} ${visibilityLabel(vis)} · ${plural(getCommunityMemberCount(world.community), "member")}`;
+        els.worldSubtitle.textContent = `${visibilityLabel(vis)} · ${plural(getCommunityMemberCount(world.community), "member")}`;
       }
     }
-    // Actions: community → Invite + Settings; personal → Edit only.
+    // Community actions are hidden on personal worlds.
     if (els.worldActions) els.worldActions.hidden = personal;
     if (els.inviteButton) els.inviteButton.hidden = personal;
     if (els.communitySettingsButton) els.communitySettingsButton.hidden = personal;
@@ -12540,7 +12589,7 @@
     paintWorldMedia(world);
   }
 
-  // 3 stat chips. Community = members / group-today / your streak; personal = today / week / streak.
+  // Scores lead; use the same streak column for both types of goal.
   function renderWorldChips(world) {
     if (!els.worldChips) return;
     let chips;
@@ -12550,13 +12599,13 @@
       const todayKey = getTodayKey();
       const week = currentWeekDateKeys().reduce((sum, d) => { if (d > todayKey) return sum; const e = findEntry(d, world.id); return sum + (e ? numberOrDefault(e.total, 0) : 0); }, 0);
       const streak = worldPersonalStreak(world.system);
-      chips = [[formatPoints(today), "today"], [formatPoints(roundScore(week)), "this week"], [(streak > 0 ? "🔥" : "") + streak, "streak"]];
+      chips = [[formatPoints(today), "Today"], [formatPoints(roundScore(week)), "This week"], [streak, "Day streak"]];
     } else {
       const community = world.community;
       const standings = (function () { try { return communityStandings(community, "daily", "points"); } catch (e) { return []; } })();
       const groupToday = standings.reduce((s, m) => s + numberOrDefault(m.today, 0), 0);
       const myStreak = (function () { try { return coachContextStreak({ type: "community", id: community.id, community: community }); } catch (e) { return 0; } })();
-      chips = [[String(getCommunityMemberCount(community)), "members"], [formatPoints(roundScore(groupToday)), "group today"], [(myStreak > 0 ? "🔥" : "") + myStreak, "streak"]];
+      chips = [[formatPoints(communityTotalForMember(community, "me", todayIso)), "You today"], [formatPoints(roundScore(groupToday)), "Group today"], [myStreak, "Day streak"]];
     }
     els.worldChips.innerHTML = chips.map(([v, l]) => `<div class="world-chip"><p class="world-chip-value">${escapeHtml(String(v))}</p><p class="world-chip-label">${escapeHtml(l)}</p></div>`).join("");
   }
@@ -12670,16 +12719,19 @@
       ? `<div class="act-box-photo"><img src="${escapeHtml(d.photo.previewUrl)}" alt=""><button type="button" class="act-box-photo-x" data-act-photo-remove aria-label="Remove photo">×</button></div>`
       : "";
     els.communityComposer.innerHTML = `
-      <div class="act-box">
+      <div class="act-box${d.expanded || d.text || d.photo || d.error || d.attach ? " is-open" : ""}"${activityPosting ? " inert" : ""}>
         <div class="act-box-row">
           ${renderAvatar({ className: "member-avatar act-av", name: state.profile.name, avatarUrl: state.profile.avatarUrl, color: state.profile.accent || "#355d91" })}
-          <textarea data-act-text maxlength="${POST_CAPTION_MAX}" rows="2" placeholder="Say something to ${name}" aria-label="Message to ${name}">${escapeHtml(d.text)}</textarea>
+          <textarea data-act-text maxlength="${POST_CAPTION_MAX}" rows="1" placeholder="Share an update…" aria-label="Message to ${name}">${escapeHtml(d.text)}</textarea>
         </div>
         ${preview}
         <div class="act-box-tools">
           <button type="button" class="act-tool${d.photo ? " is-on" : ""}" data-act-photo>${svgIcon("camera", "icon-xs")}${d.photo ? "Photo added" : "Photo"}</button>
-          <button type="button" class="act-tool${d.attach ? " is-on" : ""}" data-act-attach aria-pressed="${d.attach ? "true" : "false"}">${d.attach ? "✓ Attached to today's logs" : "Attach today's logs"}</button>
-          <button type="button" class="act-post" data-act-post${activityPosting ? " disabled" : ""}>${activityPosting ? "Posting…" : "Post"}</button>
+          <button type="button" class="act-tool${d.attach ? " is-on" : ""}" data-act-attach aria-pressed="${d.attach ? "true" : "false"}">${d.attach ? "✓ " : ""}Attach today’s logs</button>
+        </div>
+        <div class="act-audience-actions">
+          <button type="button" class="act-other" data-act-audience>Feed or other groups…</button>
+          <button type="button" class="act-post" data-act-post${activityPosting || (!d.text.trim() && !d.photo) ? " disabled" : ""}>${activityPosting ? "Posting…" : "Post here"}</button>
         </div>
         ${d.error ? `<div class="act-msg is-err" role="alert">${escapeHtml(d.error)}</div>` : ""}
       </div>`;
@@ -12696,8 +12748,13 @@
     const ta = root.querySelector("[data-act-text]");
     const keep = () => { if (ta) activityDraft.text = ta.value; };
     if (ta) {
+      ta.addEventListener("focus", () => {
+        activityDraft.expanded = true;
+        ta.closest(".act-box").classList.add("is-open");
+      });
       ta.addEventListener("input", () => {
         activityDraft.text = ta.value;
+        root.querySelector("[data-act-post]").disabled = activityPosting || (!ta.value.trim() && !activityDraft.photo);
         if (activityDraft.error) { activityDraft.error = ""; const m = root.querySelector(".act-msg"); if (m) m.remove(); }
       });
     }
@@ -12707,6 +12764,10 @@
     if (rm) rm.addEventListener("click", () => { keep(); activityDropPhoto(); renderCommunityComposer(world); });
     const attach = root.querySelector("[data-act-attach]");
     if (attach) attach.addEventListener("click", () => { keep(); activityDraft.attach = !activityDraft.attach; renderCommunityComposer(world); });
+    root.querySelector("[data-act-audience]").addEventListener("click", () => {
+      keep();
+      openPostComposer({ communityId: world.id, draft: activityDraft });
+    });
     const post = root.querySelector("[data-act-post]");
     if (post) post.addEventListener("click", () => { keep(); postActivityMessage(world); });
     if (els.communityComposerPhoto) {
@@ -12729,7 +12790,7 @@
   }
   function resetActivityDraft(communityId) {
     activityDropPhoto();
-    activityDraft = { text: "", photo: null, attach: true, error: "", communityId: communityId || "" };
+    activityDraft = { text: "", photo: null, attach: false, error: "", communityId: communityId || "" };
   }
 
   async function postActivityMessage(world) {
@@ -12926,7 +12987,7 @@
     const trendsOn = !!(analytics && analytics.modules && (analytics.modules.groupTrends || analytics.modules.individualTrends));
     const show = (key, on) => { if (els[key]) els[key].hidden = !on; };
     if (els.communityHubTabs) els.communityHubTabs.hidden = false;
-    show("communityLockLine", true);
+    show("communityLockLine", tab === "feed");
     show("communityComposer", tab === "feed");
     show("worldPostsPanel", tab === "feed");
     show("communityLeaderboardPanel", tab === "leaderboard" && lbOn);
@@ -13521,6 +13582,10 @@
   function renderQuickCheckin(world) {
     const host = els.quickCheckinCard;
     if (!host) return;
+    if (world.type === "community" && activeCommunityHubTab() !== "leaderboard") {
+      host.hidden = true;
+      return;
+    }
     const html = checkinCardHtml(world);
     if (!html) { host.hidden = true; host.innerHTML = ""; return; }
     host.hidden = false;
@@ -14982,12 +15047,12 @@
     if (!o) {
       // The remote profile failed to load, but the "Today in <community>" data is LOCAL
       // (co-member data) — still show it when community-scoped, above the error note.
-      root.innerHTML = back + renderProfileTodayInCommunity(isOwnProfile) + emptyState("Couldn't load this profile.");
+      root.innerHTML = back + emptyState("Couldn't load this profile.");
       centerProfileTodaySchedule(root);
       return;
     }
     // Tapped a Followers/Following stat → render that list view instead of the profile.
-    if (state.profileListMode === "followers" || state.profileListMode === "following") {
+    if (o.can_view && (state.profileListMode === "followers" || state.profileListMode === "following")) {
       renderProfileListView(o, isOwnProfile);
       return;
     }
@@ -14995,7 +15060,7 @@
     const handle = escapeHtml(cleanHandle(o.handle || "") || "@member");
     const canView = !!o.can_view;
     // Bio: own profile uses local state (reflects unsaved edits); others use the gated server bio.
-    const bio = isOwnProfile ? (state.profile.bio || "") : (o.bio || "");
+    const bio = isOwnProfile ? (state.profile.bio || "") : canView ? (o.bio || "") : "";
     const bioHtml = bio
       ? `<p class="profile-hero-bio">${escapeHtml(bio)}</p>`
       : (isOwnProfile ? `<button class="profile-hero-addbio" type="button" data-profile-settings>+ Add a bio</button>` : "");
@@ -15021,17 +15086,16 @@
     // are checked first in onProfilePageClick, so tapping them never falls through to the cover.
     const bannerOwnerAttr = isOwnProfile ? ` data-profile-cover-edit` : "";
     const coverEditHtml = isOwnProfile
-      ? (coverUrl
-          ? `<button class="profile-banner-edit" type="button" data-profile-cover-edit aria-label="Change cover photo">${svgIcon("camera", "icon-xs")}</button>`
-          : `<button class="profile-banner-add" type="button" data-profile-cover-edit><span aria-hidden="true">＋</span> Add cover photo</button>`)
+      ? `<button class="profile-banner-edit" type="button" data-profile-cover-edit aria-label="${coverUrl ? "Change" : "Add"} cover photo">${svgIcon("camera", "icon-sm")}</button>`
       : "";
     const bannerGearHtml = isOwnProfile
-      ? `<button class="profile-banner-btn profile-banner-gear" type="button" data-profile-settings aria-label="Edit profile and privacy settings"><span aria-hidden="true">⚙</span></button>` : "";
+      ? `<button class="profile-banner-btn profile-banner-gear" type="button" data-profile-settings>${svgIcon("edit", "icon-xs")} Settings</button>` : "";
     const avatarCamHtml = isOwnProfile
       ? `<button class="profile-avatar-cam" type="button" data-profile-avatar-edit aria-label="Change profile photo">${svgIcon("camera", "icon-xs")}</button>` : "";
     // Progress lives on the picture: a ring for today's check-ins across every world you share
     // (your own = all your worlds), plus one quiet line. Follows and photos stay the page.
     const heroRing = (() => {
+      if (!canView) return null;
       const p = worldsPeopleToday().find((x) => isOwnProfile ? x.isMe : String(x.userId) === String(state.profileUserId));
       if (!p || !p.total) return null;
       let streak = 0;
@@ -15054,11 +15118,11 @@
           <div class="profile-hero-id">
             <strong class="profile-hero-name">${name}</strong>
             <span class="profile-hero-handle">${handle}</span>
-            ${heroRing ? `<span class="profile-hero-progress">${svgIcon("flame", "icon-xs")} ${heroRing.streak}-day streak · ${heroRing.done} of ${heroRing.total} today</span>` : ""}
+            ${heroRing ? `<span class="profile-hero-progress">${heroRing.streak ? svgIcon("flame", "icon-xs") + " " + heroRing.streak + "-day streak · " : ""}${heroRing.done} of ${heroRing.total} in groups today</span>` : ""}
             ${bioHtml}
           </div>
           ${actionRow}
-          <div class="profile-hero-stats">
+          <div class="profile-hero-stats"${canView ? "" : " hidden"}>
             ${statCard("followers", followers, "Followers")}
             ${statCard("following", following, "Following")}
             <div class="profile-stat profile-stat-accent profile-stat-static"><p class="profile-stat-num">${escapeHtml(formatFollowCount(commCount))}</p><p class="profile-stat-cap">Communities</p></div>
@@ -15067,9 +15131,7 @@
         ${isOwnProfile ? `<input type="file" accept="image/*" data-profile-img-input hidden>` : ""}
       </section>`;
 
-    // "Today in <community>" — community-scoped data the viewer already has as a co-member,
-    // so it shows even when the broader profile is locked (private). "" otherwise.
-    html += renderProfileTodayInCommunity(isOwnProfile);
+    if (canView) html += renderProfileTodayInCommunity(isOwnProfile);
 
     if (!canView) {
       html += `
@@ -15084,7 +15146,7 @@
       return;
     }
 
-    html += renderProfileYouMightLike(o, isOwnProfile) + renderProfileRecentPosts(o);
+    html += renderProfileYouMightLike(o, isOwnProfile) + renderProfileRecentPosts(o, isOwnProfile);
     root.innerHTML = html;
     bindEntryPhotos(root);
     centerProfileTodaySchedule(root);
@@ -15242,14 +15304,17 @@
   // Recent posts — a hybrid grid (default) or the stacked list. Both render the SAME
   // server-gated posts (o.posts), so visibility is already enforced; tiles tap to open
   // the full post via openEntryPost, exactly like the list cards.
-  function renderProfileRecentPosts(o) {
+  function renderProfileRecentPosts(o, isOwnProfile) {
     // Profile "Recent posts" is a PHOTO grid: caption-only text posts and bare logs live in the
     // feed, not here. Filter to posts that carry a photo (they still show their caption in the tile/card).
     const posts = (o.posts || []).filter((p) => p.photo_path);
     // No "Recent posts" heading — the posts attach straight under the profile header as ONE continuous
     // block (CSS squares the header bottom + shares its surface, so there's no gap or card edge between).
     if (!posts.length) {
-      return `<section class="profile-section profile-posts-section">${emptyState("No photos yet.")}</section>`;
+      return `<section class="profile-section profile-posts-section pw-blank">
+        ${svgIcon("camera")}${isOwnProfile ? `<strong>Your photos</strong>Photos you share to Feed appear here.
+          <button type="button" class="pw-compose-btn" data-profile-new-post>${svgIcon("plus", "icon-sm")}New post</button>` : "No photos shared yet."}
+      </section>`;
     }
     // Grid/List as a full-width tab bar attached to the top of the grid (IG-style): the active tab
     // gets a bottom accent underline. Same toggle state + handler (data-profile-posts-view) —
@@ -15383,6 +15448,7 @@
   function onProfilePageClick(event) {
     const t = event.target;
     const find = (sel) => t.closest && t.closest(sel);
+    if (find("[data-profile-new-post]")) { openPostComposer({ feed: true }); return; }
     const listBack = find("[data-profile-list-back]"); if (listBack) { state.profileListMode = null; saveState(); renderProfilePage(); return; }
     const back = find("[data-profile-back]"); if (back) { state.activeView = profileBackView || "feed"; saveState(); render(); return; }
     const settings = find("[data-profile-settings]"); if (settings) { openProfile(); return; }
@@ -21522,7 +21588,7 @@
           <span class="system-meta">${escapeHtml(category)} · ${plural(system.rules.length, "rule")}</span>
         </div>
         <div class="system-card-actions">
-          <span class="visibility-pill ${escapeHtml(system.visibility)}">${capitalize(system.visibility)}</span>
+          <span class="visibility-pill ${escapeHtml(system.visibility)}">${escapeHtml(capitalize(system.visibility || "private"))}</span>
           <button class="secondary-button small" type="button" data-edit-system-id="${escapeHtml(system.id)}">Edit</button>
           <button class="ghost-button small" type="button" data-turn-community-id="${escapeHtml(system.id)}">Invite people</button>
           <button class="danger-button small" type="button" data-delete-system-id="${escapeHtml(system.id)}">Delete</button>
@@ -21635,10 +21701,9 @@
     `;
   }
 
-  function renderCommunityCard(community) {
+  function renderCommunityCard(community, activeToday) {
     const visibility = communityVisibility(community);
     const myScore = communityTotalForMember(community, "me", todayIso);
-    const activeToday = communityActiveTodayCount(community);
     const category = community.category || communityDescriptionLine(community);
     return `
       <button class="community-card" type="button" data-community-id="${escapeHtml(community.id)}">
@@ -21651,7 +21716,7 @@
           ${renderCommunityAvatarCluster(community)}
           <span class="community-card-activity${activeToday > 0 ? " is-live" : ""}">${activeToday > 0 ? `${activeToday} active today` : "No activity today"}</span>
         </div>
-        <span class="community-score-line">Your score today: ${escapeHtml(formatPoints(myScore))}</span>
+        <span class="community-score-line">You · ${escapeHtml(formatPoints(myScore))} pts today<span>Activity ${svgIcon("chevron-right", "icon-xs")}</span></span>
       </button>
     `;
   }
@@ -21672,28 +21737,44 @@
     return `<div class="community-cluster">${avatars}${more}</div>`;
   }
 
-  // Dormant communities render as compact rows: "<name>  <N> members · <visibility>  No activity".
+  // Inactive groups use a compact link to Activity.
   function renderCommunityInactiveRow(community) {
     const visibility = communityVisibility(community);
     return `
       <button class="community-row" type="button" data-community-id="${escapeHtml(community.id)}">
         <span class="community-row-name">${escapeHtml(community.name)}</span>
         <span class="community-row-meta">${plural(getCommunityMemberCount(community), "member")} · ${escapeHtml(visibilityLabel(visibility))}</span>
-        <span class="community-row-status">No activity</span>
+        <span class="community-row-status">${svgIcon("chevron-right", "icon-sm")}</span>
       </button>
     `;
   }
 
-  // How many members logged points today — drives the "● N active today" cue.
-  function communityActiveTodayCount(community) {
-    const members = Array.isArray(community.members) ? community.members : [];
-    return members.reduce((count, member) => count + (communityTotalForMember(community, member.id, todayIso) > 0 ? 1 : 0), 0);
-  }
-
-  // Dormant = nobody active today AND a tiny membership (1–2). Matches the reference,
-  // where small no-activity communities sit under the INACTIVE heading.
-  function communityIsDormant(community) {
-    return communityActiveTodayCount(community) === 0 && getCommunityMemberCount(community) <= 2;
+  // Both check-ins and conversations count. A member with several posts counts once.
+  function communityActivityToday() {
+    const byGroup = new Map();
+    const add = (id, user) => {
+      if (!user) return;
+      if (!byGroup.has(id)) byGroup.set(id, new Set());
+      byGroup.get(id).add(user === state.account?.userId ? "me" : user);
+    };
+    (state.communityEntries || []).forEach(e => {
+      if (entryDateKey(e) === todayIso && (Number(e.amount) > 0 || e.message || e.photoPath)) add(e.communityId, e.userId);
+    });
+    state.communities.forEach(community => {
+      const { id } = community;
+      // Synced progress can score without creating a manual entry. Use the
+      // same calculation as Standings, and don't double count a poster.
+      (community.members || []).forEach(member => {
+        if (!byGroup.get(id)?.has(member.id) && communityTotalForMember(community, member.id, todayIso) > 0) {
+          add(id, member.id);
+        }
+      });
+      const items = (communityPostsByCommunity[id] || []).concat(communityActivityByCommunity[id] || []);
+      items.forEach(({ entry, when }) => {
+        if ((entry.message || entry.photoPath) && (entry.activityDate || activityDayOf(when)) === todayIso) add(id, entry.userId);
+      });
+    });
+    return byGroup;
   }
 
   function communityDescriptionLine(community) {
@@ -22279,7 +22360,7 @@
     state.systemSetupStep = 0;
     state.systemEditorOpen = false;
     saveState();
-    syncMyPublicSystems(); // prune the deleted system from the server if it was public
+    syncPublicSystem(selected.id);
     render();
     showToast("System deleted");
   }
@@ -22293,7 +22374,6 @@
     system.visibility = els.systemVisibilityInput.value;
     system.ownerName = state.profile.name;
     saveState();
-    syncMyPublicSystems(); // publish/unpublish to match the system's new visibility
     renderChrome();
     renderDashboard();
     renderDiscover();
@@ -22330,6 +22410,7 @@
     autoSaveToday(system);
     saveState();
     render();
+    if (system.visibility === "public") syncPublicSystem(system.id);
     showToast(existingIndex >= 0 ? "Rule updated" : "Rule added");
   }
 
@@ -22672,6 +22753,7 @@
     els.calcTotalTrackingOnlyInput.checked = true;
     els.calcTotalPointsInput.value = "1";
     saveState();
+    if (system.visibility === "public") syncPublicSystem(system.id);
     render();
     showToast("Calculated total added");
   }
@@ -23656,14 +23738,10 @@
     profileSaving = true;
     if (els.saveProfileButton) els.saveProfileButton.disabled = true;
     try {
-    const name = els.profileNameInput.value.trim() || "Avery Rivera";
-    const handle = cleanHandle(els.profileHandleInput.value.trim() || "avery");
+    const name = els.profileNameInput.value.trim();
+    const handle = cleanHandle(els.profileHandleInput.value.trim());
+    if (!name || handle.length < 3) { showToast("Enter your name and a handle of at least two characters."); return; }
     const bio = els.profileBioInput ? els.profileBioInput.value.trim().slice(0, 150) : (state.profile.bio || "");
-    state.profile.name = name;
-    state.profile.handle = handle;
-    state.profile.bio = bio;
-    state.profile.privacy = els.profilePrivacyInput.value;
-
     // Persist the searchable basics + visibility + bio to the DB (RLS allows self-update).
     // This is what makes you findable by your chosen name/handle and applies your
     // public/private choice server-side — and fixes edits being lost on reload.
@@ -23671,7 +23749,7 @@
       display_name: name,
       handle: handle,
       bio: bio,
-      visibility: state.profile.privacy === "private" ? "private" : "public"
+      visibility: els.profilePrivacyInput.value === "private" ? "private" : "public"
     };
     // Resolve a pending profile-picture change BEFORE persisting so the picture and
     // the rest of the profile save together — never half-saved. An upload failure
@@ -23686,29 +23764,30 @@
         if (up.error || !up.url) {
           showToast(up.error && up.error.message ? up.error.message : "Couldn't upload the picture — kept your current one");
         } else {
-          state.profile.avatarUrl = up.url;
           profilePatch.avatar_url = up.url;
           avatarChanged = true;
         }
       }
     } else if (profileAvatarDraft.remove && state.profile.avatarUrl) {
-      state.profile.avatarUrl = "";
       profilePatch.avatar_url = null;
       avatarChanged = true;
     }
 
+    if (els.allowMotivationInput) profilePatch.allow_motivation_when_behind = els.allowMotivationInput.checked;
     if (signalsReady()) {
-      Promise.resolve(window.PointwellSignals.updateProfile(state.account.userId, profilePatch)).catch(() => {});
+      const result = await window.PointwellSignals.updateProfile(state.account.userId, profilePatch);
+      if (result.error) {
+        showToast("Profile and privacy not saved. Please try again.");
+        return;
+      }
     }
+    Object.assign(state.profile, { name, handle, bio, privacy: profilePatch.visibility });
+    if (avatarChanged) state.profile.avatarUrl = profilePatch.avatar_url || "";
+    if (profileOverview && state.profileUserId === state.account?.userId) Object.assign(profileOverview, profilePatch);
     if (els.allowAutoSyncInput) state.profile.allowAutoSync = els.allowAutoSyncInput.checked; // local-only client preference
     if (els.allowMotivationInput) {
-      state.profile.allowMotivation = els.allowMotivationInput.checked;
-      // Mirror the opt-in to the server (what the RLS motivation gate reads), then
-      // refresh our "behind" flag so opting in while behind takes effect at once.
-      if (signalsReady()) {
-        Promise.resolve(window.PointwellSignals.setOptIn(state.account.userId, state.profile.allowMotivation)).catch(() => {});
-        pushMyBehindStatus();
-      }
+      state.profile.allowMotivation = profilePatch.allow_motivation_when_behind;
+      if (signalsReady()) pushMyBehindStatus();
     }
     state.systems.forEach((system) => {
       system.ownerName = name;
@@ -23724,14 +23803,9 @@
     });
     resetProfileAvatarDraft();
     saveState();
-    // Public/private toggle or a renamed system changes what others can copy → resync.
-    syncMyPublicSystems();
+    // Profile visibility is enforced by public_systems RLS on every read.
     showToast("Profile saved");
-    // Save AND exit: the local profile save always succeeds (the network sync is best-effort, and an
-    // avatar-upload hiccup only warns above), so on completion return to the profile page — the same
-    // place "Back" goes — instead of stranding the user on the edit form. The button stays disabled
-    // until the finally below, so it can't be double-tapped during the async save.
-    backFromProfileEdit();
+    if (state.activeView === "profile") backFromProfileEdit();
     } finally {
       profileSaving = false;
       if (els.saveProfileButton) els.saveProfileButton.disabled = false;
@@ -26015,10 +26089,23 @@
     };
   }
 
-  // Replace state.communities/entries with the shared truth from the database.
+  // Tab switches reuse in-flight refreshes. Explicit refreshes after a write
+  // supersede an earlier read, which must not overwrite the newer scores.
+  let communityRefreshPending = null;
   async function loadCommunitiesFromDb() {
     if (!communitiesAreShared()) return;
-    const res = await window.PointwellSignals.fetchMyCommunities(state.account.userId);
+    const request = { uid: state.account.userId };
+    communityRefreshPending = request;
+    try {
+      await refreshCommunities(request);
+    } finally {
+      if (communityRefreshPending === request) communityRefreshPending = null;
+    }
+  }
+
+  async function refreshCommunities(request) {
+    const res = await window.PointwellSignals.fetchMyCommunities(request.uid);
+    if (communityRefreshPending !== request || state.account?.userId !== request.uid) return;
     if (res && res.error) {
       // Keep the last good list. One bad network moment must not wipe your worlds and then
       // save the empty list over them; the Worlds page shows a banner with Retry instead.
@@ -26036,36 +26123,38 @@
     if (!state.communities.some((community) => community.id === state.selectedCommunityId)) {
       state.selectedCommunityId = state.communities[0] ? state.communities[0].id : "";
     }
-    await loadChallengesFromDb(); // head-to-head duels load alongside the community data they score from
-    await loadContestsFromDb();   // team battles (+ future tournaments) for the Compete hub
-    await loadCommunityPosts();        // unified posts in my communities (post-first model) → world feeds
-    await loadFollowedProfilePosts(); // posts/profile-posts from people I follow → the Friends feed
-    await loadMyProfilePosts();       // my own shared posts → the Friends feed + "On Feed ✓" on Activity
+    await Promise.all([
+      loadChallengesFromDb(), loadContestsFromDb(), loadCommunityPosts(),
+      loadFollowedProfilePosts(request), loadMyProfilePosts()
+    ]);
+    if (communityRefreshPending !== request || state.account?.userId !== request.uid) return;
     saveState();
     render();
   }
 
   // Unified posts targeted at my communities → the world / community feed. ONE batched query (no
   // N+1), grouped by community. Author identity resolves from each community's members.
+  let communityPostRead = 0;
   async function loadCommunityPosts() {
-    communityPostsByCommunity = {};
-    communityActivityByCommunity = {};
-    activityLegacySocial.clear();
-    activityLegacyFetched.clear();
+    const read = ++communityPostRead;
     const uid = state.account && state.account.userId;
     if (!signalsReady() || !uid || !window.PointwellSignals || typeof window.PointwellSignals.fetchCommunityPosts !== "function") return;
     const ids = (state.communities || []).map((c) => c.id).filter(Boolean);
-    if (!ids.length) return;
     try {
       // One batched read across every world (post_targets, newest first). Anchors and messages share
       // the budget with plain posts, so very old days can fall off the end of Activity.
-      const rows = (await window.PointwellSignals.fetchCommunityPosts(ids, 200)) || [];
+      const rows = ids.length ? (await window.PointwellSignals.fetchCommunityPosts(ids, 200)) || [] : [];
+      if (communityPostRead !== read || state.account?.userId !== uid) return;
+      communityPostsByCommunity = {};
+      communityActivityByCommunity = {};
+      activityLegacySocial.clear();
+      activityLegacyFetched.clear();
       rows.forEach((r) => {
         if (!r || !r.post) return;
         const item = buildFeedItemForPost(r.post, null, { communityId: r.communityId, points: r.points });
         if (!item) return;
         // kind 'activity' = a member's day anchor, 'message' = a note posted inside the world: the
-        // world's Activity tab ONLY — never the main Feed (which reads communityPostsByCommunity).
+        // world's Activity tab ONLY. Feed reads profile targets separately.
         if (r.post.kind === "activity" || r.post.kind === "message") {
           item.entry.activityAnchor = r.post.kind === "activity";
           item.entry.activityMessage = r.post.kind === "message";
@@ -26083,15 +26172,16 @@
   // DEFINER read of my follow graph) gives both the author ids AND their name/avatar (profiles RLS
   // is self-only, so this is how a followed author is identified). RLS on profile_posts then
   // returns only the posts I'm allowed to see (public, or private-but-approved-follower).
-  async function loadFollowedProfilePosts() {
-    feedProfilePosts = [];
-    followedPostItems = [];
-    profilePostAuthors = {};
+  async function loadFollowedProfilePosts(request) {
     const uid = state.account && state.account.userId;
     if (!signalsReady() || !uid || !window.PointwellSignals) return;
     try {
       const following = (typeof window.PointwellSignals.profileFollowing === "function")
         ? (await window.PointwellSignals.profileFollowing(uid)) || [] : [];
+      if (communityRefreshPending !== request || state.account?.userId !== uid) return;
+      feedProfilePosts = [];
+      followedPostItems = [];
+      profilePostAuthors = {};
       const ids = [];
       following.forEach((f) => {
         if (!f || !f.id) return;
@@ -26102,6 +26192,7 @@
       // Unified posts to followed profiles (post-first model) — the primary source going forward.
       if (typeof window.PointwellSignals.fetchFollowedPostsV2 === "function") {
         const postRows = (await window.PointwellSignals.fetchFollowedPostsV2(ids, 40)) || [];
+        if (communityRefreshPending !== request || state.account?.userId !== uid) return;
         postRows.forEach((r) => {
           if (!r || !r.post || r.post.kind === "activity" || r.post.kind === "message") return;   // Activity-only kinds can't have a profile target; belt and braces
           const item = buildFeedItemForPost(r.post, profilePostAuthors[r.post.author_user] || null, { communityId: null, points: r.points });
@@ -26111,35 +26202,29 @@
       // Legacy profile_posts (frozen pre-Phase-2 archive) — kept as a deduped fallback so old posts
       // don't vanish from the Friends feed.
       if (typeof window.PointwellSignals.fetchFollowedProfilePosts === "function") {
-        feedProfilePosts = (await window.PointwellSignals.fetchFollowedProfilePosts(ids, 40)) || [];
+        const legacy = (await window.PointwellSignals.fetchFollowedProfilePosts(ids, 40)) || [];
+        if (communityRefreshPending === request && state.account?.userId === uid) feedProfilePosts = legacy;
       }
     } catch (e) { /* best-effort: the feed still shows community check-ins */ }
   }
 
   // ── Public reward systems (copyable) ────────────────────────────────────────
-  // A public profile's PUBLIC systems are mirrored to the server so anyone can copy
+    // A public profile's PUBLIC systems are mirrored to the server so anyone can copy
   // them; other people's land in state.publicSystems (which feeds getBuildPublicSystems,
   // so both the Build "Reward Systems" search and onboarding's "Public systems you can
   // copy" pick them up). Server-side RLS guarantees only public-profile public systems
   // are ever exposed (supabase/public-systems.sql). All calls are best-effort no-ops
   // when Supabase isn't configured.
 
-  // Mirror MY public systems to the server (only when my profile is public; a private
-  // profile publishes nothing → the server prunes my rows). Sends the full set.
-  function syncMyPublicSystems() {
-    if (!signalsReady() || typeof window.PointwellSignals.syncPublicSystems !== "function") return;
-    const list = state.profile.privacy === "public"
-      ? state.systems
-          .filter((system) => system.visibility === "public")
-          .map((system) => ({
-            client_id: String(system.id),
-            title: system.title || "Reward system",
-            category: system.category || "",
-            description: system.description || "",
-            payload: publicSystemPayload(system)
-          }))
-      : [];
-    Promise.resolve(window.PointwellSignals.syncPublicSystems(list)).catch(() => {});
+  // Edit only this system. A browser's local catalog is not authoritative
+  // for systems created on another device. Profile visibility is enforced by RLS.
+  function syncPublicSystem(changedId) {
+    if (!signalsReady()) return;
+    const changed = state.systems.find((system) => system.id === changedId);
+    const payload = changed?.visibility === "public" ? publicSystemPayload(changed) : null;
+    window.PointwellSignals.syncPublicSystem(state.account.userId, changedId, payload).then((res) => {
+      if (res.error) showToast("Saved locally. Couldn’t sync this system’s visibility.");
+    });
   }
 
   // The portable system shape stored server-side and cloned by a copier (the fields
@@ -26585,14 +26670,21 @@
     return Number(input.value || 0);
   }
 
-  function loadState() {
+  function loadState(uid) {
+    const seed = structuredClone(seedState);
+    if (uid) {
+      seed.systems = [];
+      seed.entries = [];
+      seed.selectedSystemId = seed.trackerSystemId = "";
+    }
     try {
-      const saved = localStorage.getItem(storageKey);
-      if (!saved) return structuredClone(seedState);
+      const saved = (uid && localStorage.getItem(storageKey + ":" + uid)) || localStorage.getItem(storageKey);
+      if (!saved) return seed;
       const parsed = JSON.parse(saved);
-      return mergeState(structuredClone(seedState), parsed);
+      if ((parsed.account?.userId || "") !== (uid || "")) return seed;
+      return mergeState(seed, parsed);
     } catch (error) {
-      return structuredClone(seedState);
+      return seed;
     }
   }
 
@@ -26632,7 +26724,7 @@
       worldLayout: saved.worldLayout && typeof saved.worldLayout === "object" ? saved.worldLayout : null,
       checkinSkips: saved.checkinSkips && typeof saved.checkinSkips === "object" ? saved.checkinSkips : {},
       checkinCopy: saved.checkinCopy && typeof saved.checkinCopy === "object" ? saved.checkinCopy : {},
-      systems: Array.isArray(saved.systems) && saved.systems.length ? saved.systems : seed.systems,
+      systems: Array.isArray(saved.systems) ? saved.systems : seed.systems,
       publicSystems: seed.publicSystems,
       publicCommunities: seed.publicCommunities,
       entries: Array.isArray(saved.entries) ? saved.entries : seed.entries,
@@ -26762,8 +26854,22 @@
     };
   }
 
+  let storageWarningShown = false;
   function saveState() {
-    localStorage.setItem(storageKey, JSON.stringify(state));
+    if (usesAccounts && !state.account?.userId) return;
+    const key = state.account ? storageKey + ":" + state.account.userId : storageKey;
+    try {
+      localStorage.setItem(key, JSON.stringify(state));
+      storageWarningShown = false;
+    } catch (error) {
+      // A full or disabled browser store shouldn't prevent sign-in or navigation.
+      if (!storageWarningShown) {
+        storageWarningShown = true;
+        setTimeout(() => {
+          if (storageWarningShown) showToast("Can’t save on this device. Personal changes may be lost on reload.");
+        }, 0);
+      }
+    }
   }
 
   function emptyState(message, cta, cta2) {

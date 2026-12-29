@@ -10,6 +10,21 @@
         "import http.server, socketserver, functools; socketserver.TCPServer.allow_reuse_address = True; H = functools.partial(http.server.SimpleHTTPRequestHandler, directory='/Users/marcavram/Documents/GitHub/reward-system-app/outputs'); socketserver.TCPServer(('127.0.0.1', 8765), H).serve_forever()"
       ],
       "port": 8765
+    },
+    {
+      "name": "pointwell-ruby",
+      "runtimeExecutable": "ruby",
+      "runtimeArgs": [
+        "-run",
+        "-e",
+        "httpd",
+        "/private/tmp/claude-501/s/352867496903/scratchpad/pw-serve",
+        "-p",
+        "8768",
+        "-b",
+        "127.0.0.1"
+      ],
+      "port": 8768
     }
   ]
 }

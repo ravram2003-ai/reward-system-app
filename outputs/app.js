@@ -3046,7 +3046,7 @@
       "worldPostsTitle",
       "communityComposer",
       "communityComposerPhoto",
-      "shareSheetPhoto",
+
       "communityCompetePanel",
       "communityMembersPanel",
       "communityCompeteHub",
@@ -3332,7 +3332,7 @@
       const st = window.history.state;
       // A sheet entry left behind by a navigation that closed the sheet silently is consumed by
       // the new screen, so Back never lands on a dead duplicate of Worlds.
-      const orphanSheet = !!(st && ((st.sheet === "wt-checkin" && !worldsSheet) || (st.sheet === "share" && !shareSheet) || (st.sheet === "customize" && !customSheet) || (st.sheet === "timer" && !timerSheet) || (st.sheet === "week" && !weekSheet)));
+      const orphanSheet = !!(st && ((st.sheet === "wt-checkin" && !worldsSheet) || (st.sheet === "customize" && !customSheet) || (st.sheet === "timer" && !timerSheet) || (st.sheet === "week" && !weekSheet)));
       if (!st || !st.pw || orphanSheet || st.pw.view === "post-composer" || (createDone && st.pw.view === "systems")) window.history.replaceState({ pw: snap }, "");
       else window.history.pushState({ pw: snap }, "");
       createDone = false;
@@ -3342,7 +3342,7 @@
     if (document.body.matches(".auth-locked,.onboarding-locked")) return;
     // Hardware Back with the check-in sheet open closes the sheet (its own history entry).
     if (worldsSheet) closeWorldsCheckinSheet({ fromPop: true });
-    if (shareSheet) closeShareSheet({ fromPop: true });
+
     if (worldBgDraft) closeWorldBgPicker();
     if (customSheet) closeCustomize({ fromPop: true });
     if (timerSheet) closeTimerSheet({ fromPop: true });
@@ -3365,7 +3365,7 @@
     // An open post overlay floats over the current screen; a navigation that changed the view dismisses it
     // (background re-renders that keep the same view leave it intact). Tap-out/X/swipe/Esc close it directly.
     if (postOverlayItem && state.activeView !== postOverlayOpenView) closePostOverlay();
-    if (shareSheet && state.activeView !== shareSheet.openView) closeShareSheet({ silent: true });
+
     if (worldsSheet && state.activeView !== worldsSheet.openView) closeWorldsCheckinSheet({ silent: true });
     if (customSheet && state.activeView !== customSheet.openView) closeCustomize({ silent: true });
     if (timerSheet && state.activeView !== timerSheet.openView) closeTimerSheet({ silent: true });
@@ -3644,9 +3644,13 @@
       caption: "",
       file: null,
       previewUrl: "",
+      photoPath: "",       // a photo that's already on your day, when you come back to add someone
       isShared: false,     // on the Feed
+      forFeed: false,      // the Feed is what you came for
       postOnly: false,
+      day: null,           // posting your day: { card, out }, see postDay
       shown: [],           // today's check-ins on the feed post; logged already, so nothing is counted twice
+      had: [],             // the ones it opened with, so one you take off can go back on
       adding: false,       // the "Add progress" panel is open
       feedShows: {},       // check-in in this log → your own yes or no to showing it on the feed post
       communityIds: [],    // writing about these communities: from inside one, or a check-in Coach just logged
@@ -3672,15 +3676,20 @@
     var hasWorlds = (state.systems || []).length || (state.communities || []).length;
     var signedIn = !!(state.account && state.account.userId);
     if (!hasWorlds && !signedIn) { openAddWorld("personal"); return; }
+    clearTimeout(toastTimer); els.toast.classList.remove("show");   // its Post and Undo were about the page you left
     resetPostComposer();
     postComposer.communityIds = options.communityIds || [];
     postComposer.caption = options.caption || "";
+    postComposer.photoPath = options.photoPath || "";
     postComposer.postOnly = !!(options.feed || options.communityIds);
     postComposer.shown = options.shown || [];
+    postComposer.had = options.had || postComposer.shown;
+    postComposer.day = options.day || null;
     // From a community's or goal's own page, its check-ins are the ones you came for.
     if (state.activeView === "community-detail") postComposer.from = state.worldDetailType === "personal" ? "personal:" + state.detailSystemId : "community:" + state.selectedCommunityId;
-    // The Feed starts on when it is the only place, or when "Post to the feed too" opened this.
-    postComposer.isShared = postComposer.postOnly && (!postComposer.communityIds.length || !!options.draft);
+    // The Feed starts off, unless it's what you came for: its own box, your profile, "Post to the
+    // feed too", or coming back to add it to a day the community already has.
+    postComposer.isShared = postComposer.forFeed = !!(options.feed || options.draft);
     if (options.draft) {
       postComposer.sourceDraft = options.draft;
       postComposer.caption = options.draft.text;
@@ -3865,7 +3874,7 @@
   function postComposerRemovePhoto() {
     if (!postComposer) return;
     if (postComposer.previewUrl) { try { URL.revokeObjectURL(postComposer.previewUrl); } catch (e) { /* ignore */ } }
-    postComposer.file = null; postComposer.previewUrl = "";
+    postComposer.file = null; postComposer.previewUrl = postComposer.photoPath = "";
     recomputePostComposerTargets(); renderPostComposer();
   }
 
@@ -3947,25 +3956,28 @@
     return pc.targets.filter(t => t.on && t.matched);
   }
 
-  // Words and photos go to two kinds of places: the community they belong to, and the Feed.
-  // With a check-in, that's only the communities it counts in, and they start on (they see the
-  // check-in anyway), unless you came to post to the Feed. Without one, you pick.
+  // Words and photos go to two kinds of places: the communities they belong to, and the Feed.
+  // With a check-in, that's only the ones it counts in, and they start on (they see the check-in
+  // anyway), unless you came to post to the Feed. Without one, you pick. A community that already
+  // has your day isn't offered again.
   function postGroups(pc) {
-    if (pc.activity.length) {
-      const counted = new Set(selectedPostTargets(pc).map(t => t.type === "community" && t.id));
-      return state.communities.filter(c => counted.has(c.id));
-    }
-    return pc.communityIds.length ? state.communities.filter(c => pc.communityIds.includes(c.id)) : pc.postOnly ? [] : state.communities;
+    const off = pc.day ? pc.had.filter((p) => !pc.shown.includes(p) && (pc.day.out.feed || pc.day.out.fresh.includes(p))) : [];
+    const inDay = pc.communityIds.filter((id) => !off.length || pc.had.some((p) => p.in.includes(id) && !off.includes(p)));
+    const ids = new Set(inDay.length ? inDay : pc.communityIds);   // take all of a community's off and it's not offered
+    selectedPostTargets(pc).forEach((t) => { if (t.type === "community" && !pc.day?.out.in.includes(t.id)) ids.add(t.id); });
+    return ids.size || pc.activity.length || pc.postOnly ? state.communities.filter((c) => ids.has(c.id)) : state.communities;
   }
+  const postHasContent = (pc) => !!(pc.caption.trim() || pc.file || pc.photoPath);
   function postGroupOn(pc, id) {
     return pc.sees[id] ?? !!(pc.communityIds.length || (pc.activity.length && !pc.postOnly));
   }
 
   function audienceFor(pc) {
-    const groups = pc.caption.trim() || pc.file ? postGroups(pc).filter(c => postGroupOn(pc, c.id)) : [];
-    const groupLabel = groups.length > 1 ? groups.length + " communities" : groups[0]?.name;
-    const label = [groupLabel, (pc.caption.trim() || pc.file) && pc.isShared && "feed"].filter(Boolean).join(" + ");
-    return { groups, label };
+    const content = postHasContent(pc), groups = content ? postGroups(pc).filter(c => postGroupOn(pc, c.id)) : [];
+    return { groups, label: placesText(groups, content && pc.isShared) };
+  }
+  function placesText(groups, feed) {
+    return [groups.length > 1 ? groups.length + " communities" : groups[0]?.name, feed && "feed"].filter(Boolean).join(" + ");
   }
 
   function composerAction(pc) {
@@ -3974,7 +3986,7 @@
     if (pc.description.trim()) return { label: "Find my check-ins", disabled: false };
     const worlds = selectedPostTargets(pc);
     const { label } = audienceFor(pc);
-    const hasContent = !!(pc.caption.trim() || pc.file);
+    const hasContent = postHasContent(pc);
     if (pc.activity.some(a => !(a.amount > 0) || !Number.isFinite(a.amount))) return { label: "Enter a positive amount", disabled: true };
     if (pc.activity.some(a => !worlds.some(t => t.matchedRules.some(r => r.activityId === a._id)))) return { label: "Pick where it counts", disabled: true };
     if (!hasContent && (pc.postOnly || !worlds.length)) return { label: "Say something or add a photo", disabled: true };
@@ -3989,7 +4001,7 @@
     const button = els.postComposerMount.querySelector("[data-pc-publish]");
     button.disabled = !!action.disabled;
     // While you search, the answers are the buttons. This one is for when nothing goes by that name.
-    const content = !!(pc.caption.trim() || pc.file);
+    const content = postHasContent(pc);
     button.hidden = pc.description.trim() ? !(postComposerParsing || els.postComposerMount.querySelector("[data-pc-ask]")) : !(pc.activity.length || pc.postOnly || content);   // nothing to do yet, no dead button
     button.classList.toggle("is-pick", !!action.pick);
     button.textContent = action.label;
@@ -3997,10 +4009,15 @@
     const scores = selectedPostTargets(pc);
     const lines = [];
     if (pc.sourceDraft?.attach) lines.push("Only the words and photo are posted. Logs stay in Activity.");
-    if (groups.length > 1) lines.push("They share one comment thread.");
+    if (pc.day) {
+      const has = pc.day.out.in.map((id) => state.communities.find((c) => c.id === id)?.name).filter(Boolean);
+      if (has.length) lines.push(`${has.length > 1 ? `${has.length} communities have` : `${has[0]} has`} it already.`);
+      if (pc.day.out.feed) lines.push("It’s on the feed already.");
+    }
+    if (groups.length > 1 && !pc.day) lines.push("They share one comment thread.");
     if (groups.length && pc.isShared) lines.push("Comments on the feed stay separate.");
     if (pc.postOnly && (pc.shown.length || pc.activity.length)) {
-      if (!pc.isShared) lines.push(pc.communityIds.length ? "It goes next to what you’ve logged in Activity." : "Progress only shows on the feed.");
+      if (!pc.isShared) lines.push(!postGroups(pc).some((c) => postGroupOn(pc, c.id)) ? "Progress only shows on the feed." : pc.day ? "It goes on your day in Activity." : "It goes next to what you’ve logged in Activity.");
       else if (groups.length) lines.push("Progress shows on the feed post.");
       if (pc.activity.length) lines.push(`${pc.activity.length > 1 ? "The new check-ins are" : `${checkinName(pc.activity[0])} is`} logged when you post.`);
     }
@@ -4110,19 +4127,25 @@
   function progressListHtml(items) {
     return items.length ? `<ul class="pg-list">${items.slice(0, 8).map((p) => progressRowHtml(p)).join("")}</ul>` : "";
   }
-  // What you've logged today, once each, however many places count it.
-  function todaysProgress() {
+  // What you've logged today, once each, however many places count it (`in` = which communities).
+  // With a community's id, only what counts there.
+  function todaysProgress(communityId) {
     const tiles = buildWorldTiles();
     const found = new Map();
-    everyTile(tiles).forEach((t) => {
+    (communityId ? tiles.filter((t) => t.id === communityId) : everyTile(tiles)).forEach((t) => {
       const { rules, values } = worldCheckinCounts(t);
       rules.forEach((rule) => {
         const amount = numberOrDefault(values[rule.id], 0);
-        const key = ruleActivityKey(rule);
-        if (amount > 0 && amount > (found.get(key)?.amount || 0)) found.set(key, { key, ...progressItem(rule, amount, rule.dailyTarget) });
+        if (!(amount > 0)) return;
+        const key = ruleActivityKey(rule), had = found.get(key);
+        const where = (had?.in || []).concat(t.type === "community" ? t.id : []);
+        found.set(key, amount > (had?.amount || 0) ? { key, ...progressItem(rule, amount, rule.dailyTarget), in: where } : { ...had, in: where });
       });
     });
     return Array.from(found.values());
+  }
+  function postableToday(pc) {
+    return pc.had.concat(todaysProgress().filter((p) => !pc.had.some((h) => h.key === p.key)));
   }
   // A check-in you're logging with a post: shown if you came to add it, or if a community sees it
   // anyway. One that only counts for yourself stays out until you say so.
@@ -4138,7 +4161,7 @@
       // Logged some already today? Then this is only a part, so it isn't measured against the goal.
       return progressItem(found.rule, a.amount, numberOrDefault(values?.[a.srcRuleId], 0) > 0 ? 0 : found.rule.dailyTarget);
     }).filter(Boolean);
-    return pc.shown.map(({ key, ...item }) => item).concat(now);
+    return pc.shown.map(({ key, in: where, ...item }) => item).concat(now);   // never which communities they count in
   }
   // What you're logging, each with its amount, and, when one counts in more than one place, which.
   function postPickedHtml(pc) {
@@ -4147,7 +4170,7 @@
       ${pc.activity.some((a) => places.filter((t) => t.matchedRules.some((r) => r.activityId === a._id)).length > 1) ? `<h3>Counts in</h3><div class="pc-auds">${places.map((t) => renderPlaceChip(t, "pc-target")).join("")}</div>` : ""}`;
   }
   function postProgressHtml(pc, typeBox) {
-    const done = pc.adding ? todaysProgress() : [];
+    const done = pc.adding ? postableToday(pc) : [];
     const have = new Set(pc.shown.map((p) => p.key));
     const rows = pc.shown.map((p) => progressRowHtml(p, `<button type="button" class="pg-x" data-pc-show="${escapeHtml(p.key)}" aria-label="Take off ${escapeHtml(p.label)}">${svgIcon("x", "icon-sm")}</button>`)).join("");
     return `
@@ -4172,8 +4195,8 @@
     return `<button type="button" role="checkbox" aria-checked="${on}" class="pc-see" ${attr}>
         ${face}<span><strong>${escapeHtml(name)}</strong><small>${escapeHtml(note)}</small></span><i aria-hidden="true">${svgIcon("check", "icon-sm")}</i></button>`;
   }
-  function feedRow(on, attr) {
-    return audienceRow(on, attr, `<span class="pc-see-ic">${svgIcon("feed", "")}</span>`, "Feed", feedReach());
+  function feedRow(on) {
+    return audienceRow(on, "data-pc-share", `<span class="pc-see-ic">${svgIcon("feed", "")}</span>`, "Feed", feedReach());
   }
   // The check-ins that go on the feed post. Tap one to leave it out.
   function feedChipsHtml(chips) {
@@ -4189,13 +4212,13 @@
     const groups = (few ? all : all.filter(c => postGroupOn(pc, c.id))).map((c) => {
       return audienceRow(postGroupOn(pc, c.id), `data-pc-group="${escapeHtml(c.id)}"`, communityFaceHtml(c), c.name || "Community", communityReach(c));
     }).join("") + (few ? "" : `<button type="button" class="pc-see is-more" data-pc-see-all><span class="pc-see-ic">${svgIcon("users", "")}</span><span><strong>${all.some(c => postGroupOn(pc, c.id)) ? "Another community" : "One of your communities"}</strong><small>Only its members see it</small></span>${svgIcon("chevron-down", "icon-sm")}</button>`);
-    const feed = feedRow(pc.isShared, "data-pc-share");
+    const feed = pc.day?.out.feed ? "" : feedRow(pc.isShared);
     const groupsFirst = pc.communityIds.length || (pc.activity.length && !pc.postOnly);
     const chips = pc.isShared && !pc.postOnly ? pc.activity.map((a) => ({ on: feedShows(pc, a), attr: `data-pc-feed-chip="${escapeHtml(a._id)}"`, icon: ruleIconSvg(a.label || "", "icon-xs"), text: checkinName(a) })) : [];
     return `<section class="pc-audience" aria-label="Who sees it">
       <h3>Who sees it?</h3>
       ${all.length ? `<div class="pc-sees">${groupsFirst ? groups + feed : feed + groups}</div>`
-        : `<div class="pc-sees">${pc.activity.length ? feed : feed.replace("<button", "<button disabled")}</div>`}
+        : `<div class="pc-sees">${pc.activity.length || !pc.forFeed ? feed : feed.replace("<button", "<button disabled")}</div>`}
       ${feedChipsHtml(chips)}
     </section>`;
   }
@@ -4220,15 +4243,16 @@
     mount.innerHTML = `
       <div class="pc-head">
         <button type="button" class="pc-back" data-pc-back aria-label="Close"${postComposerPublishing ? " disabled" : ""}>${svgIcon("x", "")}</button>
-        <h2 class="pc-eyebrow" id="postComposerTitle">${pc.postOnly ? "New post" : "What did you do?"}</h2>
+        <h2 class="pc-eyebrow" id="postComposerTitle">${pc.day ? "Post your day" : pc.postOnly ? "New post" : "What did you do?"}</h2>
       </div>
       <div class="pc-block"${locked ? " inert" : ""}>
+        ${pc.day?.card.world ? renderShareStatCard(pc.day.card) : ""}
         ${what}
         ${pc.postOnly ? "" : `<div class="td-cap pc-post"><h3>Make it a post</h3><span>Optional</span></div>`}
         <div class="pc-write">
           <textarea data-pc-caption rows="${pc.postOnly ? 4 : 2}" maxlength="${POST_CAPTION_MAX}" aria-label="Say something" placeholder="${pc.postOnly && !pc.shown.length ? "How’s it going?" : "Say how it went"}">${escapeHtml(pc.caption)}</textarea>
-          ${pc.previewUrl
-            ? `<div class="pc-photo has-photo"><img src="${escapeHtml(pc.previewUrl)}" alt="Photo to attach"><button type="button" class="pc-photo-remove" data-pc-photo-remove aria-label="Remove photo">${svgIcon("x", "icon-sm")}</button></div>`
+          ${pc.previewUrl || pc.photoPath
+            ? `<div class="pc-photo has-photo">${pc.previewUrl ? `<img src="${escapeHtml(pc.previewUrl)}" alt="Photo to attach">` : `<div class="ig-photo" data-entry-photo="${escapeHtml(pc.photoPath)}" role="img" aria-label="Photo to attach"><img alt=""></div>`}<button type="button" class="pc-photo-remove" data-pc-photo-remove aria-label="Remove photo">${svgIcon("x", "icon-sm")}</button></div>`
             : `<button type="button" class="pc-photo-add" data-pc-photo>${svgIcon("image", "")}Add a photo</button>`}
           ${pc.postOnly && tracks ? `<button type="button" class="pc-photo-add" data-pc-progress aria-expanded="${pc.adding}">${svgIcon("target", "")}Add progress</button>` : ""}
         </div>
@@ -4239,6 +4263,7 @@
       <button type="button" class="pc-publish" data-pc-publish disabled></button>`;
     syncComposerAction();
     paintWorldFaces(mount);
+    bindEntryPhotos(mount);
   }
 
   // A check-in about to be logged, and one place it can count: the "+" page and Coach share both.
@@ -4302,7 +4327,7 @@
       if (show) {
         const key = show.dataset.pcShow;
         const on = postComposer.shown.some((p) => p.key === key);
-        postComposer.shown = on ? postComposer.shown.filter((p) => p.key !== key) : postComposer.shown.concat(todaysProgress().filter((p) => p.key === key));
+        postComposer.shown = on ? postComposer.shown.filter((p) => p.key !== key) : postComposer.shown.concat(postableToday(postComposer).filter((p) => p.key === key));
         if (postComposer.adding) keepInPlace(`.pc-pick[data-pc-show="${cssEscapeAttr(key)}"]`, renderPostComposer); else renderPostComposer();
         return;
       }
@@ -4444,18 +4469,20 @@
     const leftIn = (key) => worldCheckinCounts(worldTileFromKey(key)).left;
     const unfinished = onTargets.map(t => t.key).filter(leftIn);
     const audience = audienceFor(draft);
-    const hasNote = !!caption || !!draft.file;
+    const hasNote = postHasContent(draft);
     const onFeed = draft.isShared && hasNote;
     const progress = onFeed ? feedProgress(draft) : [];   // as it stands before this log is added
     const groups = audience.groups.map(c => ({
-      id: c.id, points: onTargets.find(t => t.type === "community" && t.id === c.id)?.points || 0
+      id: c.id, name: c.name, points: onTargets.find(t => t.type === "community" && t.id === c.id)?.points || 0
     }));
 
-    // Keep the draft if an upload fails. Never publish a different post silently.
-    var photoPath = "";
-    if (postComposer.file) {
+    // Keep the draft if an upload fails. Never publish a different post silently. A photo that's in a
+    // community's folder goes on as a copy of your own, so the original stays with its members.
+    var photoPath = draft.photoPath;
+    const own = "personal/" + uid;
+    if (draft.file || (photoPath && !photoPath.startsWith(own + "/"))) {
       try {
-        const up = await window.PointwellSignals.uploadEntryPhoto(postComposer.file, "personal/" + uid);
+        const up = await (draft.file ? window.PointwellSignals.uploadEntryPhoto(draft.file, own) : window.PointwellSignals.copyEntryPhoto(photoPath, own));
         if (!up.path || up.error) throw new Error("Upload failed");
         photoPath = up.path;
       } catch (error) {
@@ -4466,11 +4493,9 @@
       }
     }
 
-    const S = window.PointwellSignals;
     let delivery = {};
     if (audience.label) {
-      delivery = await S.publishToAudience(uid, caption, photoPath, groups, onFeed, progress)
-        .catch(() => ({ error: true }));
+      delivery = await sendPost({ uid, caption, photo: photoPath, groups, feed: onFeed, progress, day: draft.day });
       if (delivery.error) {
         postComposerPublishing = false;
         renderPostComposer();
@@ -4481,7 +4506,8 @@
 
     const dbWork = [];
     onTargets.forEach(function (t) {
-      const postId = t.type === "personal" ? delivery.feedId || delivery.groupPostId || ""
+      // A log on your day stands on its own. Only a post made for it carries it.
+      const postId = draft.day ? "" : t.type === "personal" ? delivery.feedId || delivery.groupPostId || ""
         : groups.some(g => g.id === t.id) ? delivery.groupPostId || "" : "";
       if (t.type === "community") {
         var community = (state.communities || []).find(function (c) { return c.id === t.id; });
@@ -4525,7 +4551,7 @@
     const results = await Promise.all(dbWork);
     const failed = results.some(result => result?.error);
     const receipt = onTargets.length === 1 ? onTargets[0].name : onTargets.length + " places";
-    const feedFailed = onFeed && !delivery.feedId;
+
     if (delivery.groupPostId || delivery.feedId) {
       await Promise.all([loadCommunityPosts(), loadMyProfilePosts()]);
     }
@@ -4533,22 +4559,123 @@
     if (draft.sourceDraft === activityDraft) resetActivityDraft(activityDraft.communityId);
     resetPostComposer();
     postComposer = null;
+    // Your day goes out from where you logged it, so you land back there. A new post, you go and see.
     if (stillHere) {
-      state.activeView = delivery.feedId ? "feed" : "dashboard";
-      if (delivery.feedId) state.feedTab = "friends";
+      state.activeView = draft.day ? draft.returnView : delivery.feedId ? "feed" : "dashboard";
+      if (delivery.feedId && !draft.day) state.feedTab = "friends";
       window.scrollTo(0, 0);
     }
     saveState();
-    if (stillHere && delivery.groupPostId && !delivery.feedId && state.activeView === "dashboard") {
+    if (stillHere && draft.day) {
+      render();
+      window.scrollTo({ top: draft.returnScroll, left: 0, behavior: "auto" });
+    } else if (stillHere && delivery.groupPostId && !delivery.feedId && state.activeView === "dashboard") {
       if (draft.returnView !== "community-detail") worldBackView = draft.returnView;
       openWorldActivity(groups[0].id, { postId: delivery.groupPostId });
     } else render();
     const finished = unfinished.filter(key => !leftIn(key));
     if (finished.length && !failed) finished.forEach(key => celebrateBurst(els.worldGrid.querySelector(`[data-world-key="${cssEscapeAttr(key)}"] .td-ring`)));
-    const message = feedFailed ? "Posted to your community, but not to the feed. Tap Post to feed in its Activity to try again."
-      : audience.label ? "Posted to " + audience.label
-      : finished.length === 1 && onTargets.length === 1 ? receipt + " complete for today 🎉" : "Logged in " + receipt;
-    showToast(failed ? (audience.label ? message + " " : "") + "Some points didn’t sync. Check Activity before retrying." : message);
+    const unsynced = failed ? "Some points didn’t sync. Check Activity before logging it again." : "";
+    if (audience.label) sayPosted(delivery, { view: !!draft.day, note: unsynced });
+    else showToast(unsynced || (finished.length === 1 && onTargets.length === 1 ? receipt + " complete for today 🎉" : "Logged in " + receipt));
+  }
+
+  /* Sends a post to everyone it's for: `groups`, on your day in each of them if it's your day, else
+     as one post they share, then `feed`, a post of its own linked to the first. Whatever didn't go
+     through comes back as `left`, ready to send again by itself, so nobody gets it twice.
+     An error means nothing went out. */
+  async function sendPost(p) {
+    const S = window.PointwellSignals, { uid, caption, photo, progress, day } = p;
+    let src = p.src || "", feedId = "", missed = p.groups, error = null;
+    try {
+      if (day) {
+        const tries = await Promise.all(p.groups.map((g) => addToMyDay(g.id, caption, photo, true)));
+        missed = p.groups.filter((g, i) => tries[i].error);
+        error = tries.find((x) => x.error)?.error;
+        src = tries.find((x) => x.id)?.id || src;
+      } else if (missed.length) {
+        const r = await S.publishToAudience(uid, caption, photo, p.groups, false, []);
+        if (r.error) throw r.error;
+        src = r.groupPostId;
+        missed = [];
+      }
+      if (p.feed && (day || !missed.length)) {
+        // A day makes one feed post, so it's made from a community whose day hasn't been there yet.
+        const from = day && day.ids.find((id) => !mySharedPosts[myDayIn(id)?.id]);
+        const link = day ? from && (await S.ensureActivityPost(from, uid, getTodayKey())).id : src;
+        const r = link ? await S.shareToFeed(link, caption, photo, day || progress.length ? { ...day?.card, items: progress } : null)
+          : await S.publishToAudience(uid, caption, photo, [], true, day ? progress.concat(day.card) : progress);
+        feedId = r.id || r.feedId || "";
+        error = r.error || error;
+      }
+    } catch (e) { error = e; }
+    const sent = p.groups.filter((g) => !missed.includes(g)), feedLeft = p.feed && !feedId;
+    const left = missed.length || feedLeft ? { ...p, groups: missed, feed: feedLeft, src } : null;
+    return { sent, groupPostId: src, feedId, left, error: left && !sent.length && !feedId ? error || true : null };
+  }
+  // What went out, and one tap to send the rest. `view` = you're not looking at it already.
+  function sayPosted({ sent, groupPostId, feedId, left, error }, { view, note = "" } = {}) {
+    const missing = left && placesText(left.groups, left.feed).replace(/feed$/, "the feed").replace(" + ", " and ");
+    const said = error ? `Still couldn’t post to ${missing}.` : `Posted to ${placesText(sent, !!feedId)}${left ? `. It didn’t reach ${missing}.` : ""}`;
+    showToast(note ? `${said.replace(/([^.])$/, "$1.")} ${note}` : said,
+      left ? { label: "Try again", onClick: () => sendTheRest(left) }
+        : view && { label: "View", onClick: () => sent.length ? openWorldActivity(sent[0].id, { postId: groupPostId }) : openEntryPost(feedId) },
+      left && { stay: 20000 });
+  }
+  async function sendTheRest(left) {
+    if (left.uid !== state.account?.userId) return;
+    showToast("Trying again…", { stay: 20000 });
+    const r = await sendPost(left);
+    if (!r.error) await Promise.all([loadCommunityPosts(), loadMyProfilePosts()]);
+    refreshActiveFeedSurface();
+    refreshCheckinSurfaces();
+    sayPosted(r, { view: true });
+  }
+
+  /* ── Post your day ────────────────────────────────────────────────────────────────────────
+     The post page with today's check-ins already on it, from one community or from everything you
+     logged. In a community the words and photo go on your day in its Activity, where the check-ins
+     already are. On the feed it's a post of its own, with the day's card and the check-ins you left
+     on. Only people who don't have it yet are offered. */
+  function myDayIn(communityId) {
+    const today = getTodayKey();
+    return (communityActivityByCommunity[communityId] || []).find((a) => a.entry.userId === "me" && a.entry.activityAnchor && a.entry.activityDate === today)?.entry;
+  }
+  // Who has it: `in` = the communities whose day has words or a photo, `feed` = the feed post it's on.
+  // `fresh` = the check-ins that aren't on one of today's day posts there yet. The whole of today goes
+  // on the feed once (its card carries the date and no community).
+  function dayIsOut(ids, shown, whole) {
+    const today = getTodayKey(), linked = ids.map((id) => mySharedPosts[myDayIn(id)?.id]);
+    const days = myProfilePostItems.filter((p) => p.entry.activity.some((a) => a.kind === "statcard" && a.date === today)).map((p) => p.entry);
+    const there = new Set(days.flatMap((e) => e.activity).map((a) => a.label));
+    const fresh = shown.filter((p) => !there.has(p.label));
+    const all = whole && days.find((e) => e.activity.some((a) => a.kind === "statcard" && !a.world));
+    return { in: ids.filter((id) => myDayIn(id)?.message || myDayIn(id)?.photoPath), fresh,
+      feed: String(all?.id || (linked.length && linked.every(Boolean) && linked[0]) || (shown.length && !fresh.length && days[0].id) || "") };
+  }
+  // Null when there's nothing to post, or everyone has it.
+  function dayToPost(communityId) {
+    const had = todaysProgress(communityId), ids = communityId ? [communityId] : [...new Set(had.flatMap((p) => p.in))];
+    const out = dayIsOut(ids, had, !communityId), left = ids.filter((id) => !out.in.includes(id));
+    return had.length && (left.length || !out.feed) ? { had, ids, out, left } : null;
+  }
+  function postDay(communityId) {
+    const d = dayToPost(communityId);
+    if (!d) return false;
+    const { had, ids, out, left } = d;
+    const only = ids.length === 1 && had.every((p) => p.in.length) && worldTileFromKey("community:" + ids[0]);
+    // Back to add the other side: start from the words and photo it went out with.
+    const was = out.feed ? [myProfilePostItems.find((p) => String(p.entry.id) === out.feed)?.entry] : left.length ? [] : ids.map(myDayIn);
+    const same = was[0] && was.every((e) => e.message === was[0].message) ? was[0] : {};
+    openPostComposer({ day: { ids, out, card: only ? dayCard(only) : { kind: "statcard", date: getTodayKey() } }, had, shown: out.feed ? had : out.fresh,
+      communityIds: left, feed: ids.length > 0 && !left.length, caption: same.message, photoPath: same.photoPath });
+    return true;
+  }
+  // The card on a community's day: how much is done, your streak and your place, as they are now.
+  function dayCard(t) {
+    const { done, total } = worldCheckinCounts(t), { community } = t;
+    return { kind: "statcard", world: t.name || "Community", worldId: t.id, date: getTodayKey(), done, total, pct: total ? Math.round(100 * done / total) : 0,
+      streak: coachContextStreak({ type: "community", id: t.id, community }), rank: worldMyRank(community), size: (community.members || []).length };
   }
 
   // Open the Chats view from the header Chats icon (Chats is no longer a nav tab).
@@ -5377,9 +5504,11 @@
     const spot = people > 1 && !wasIn ? communityActivityToday().get(after.id)?.size || 0 : 0;
     const everyone = spot > 0 && spot >= people;
     const listDone = listOpen > 0 && !nextUp(everyTile(countedTiles())).open;
+    const moved = after.type === "community" && rank && prevRank && rank < prevRank;
+    const complete = after.type === "community" && prevLeft > 0 && !now.left;
     if (everyone) msg = `That’s everyone in ${after.name} today 🎉`;
     else if (listDone) msg = "That’s your list for today 🎉";
-    else if (after.type === "community" && rank && prevRank && rank < prevRank) msg = `↑ You moved to #${rank} in ${after.name}`;
+    else if (moved) msg = `↑ You moved to #${rank} in ${after.name}`;
     else if (opts?.log && now.left) msg = `${wtAmount(amount, rule)} of ${item} counted${gained > 0 ? ` · +${pointsText(gained)}` : ""}`;
     else if (addMore) {
       // "Study session · 2.5 hrs · +1 pts": the new total and what the increment earned.
@@ -5393,8 +5522,10 @@
     else if (rest.length) msg = `Logged ${item}${amtText} in ${plural(rest.length + 1, "place")}`;
     else msg = `Logged ${item}${amtText} · +${formatPoints(gained)}${spot === 1 ? ". First one in today" : spot ? `. ${spot} of ${people} in today` : ""}`;
     const groups = [key].concat((opts?.also || []).map((p) => p.key)).filter((k) => k.startsWith("community:")).map((k) => k.slice(10));
-    showToast(msg, { label: "Post", onClick: () => listDone ? postLogged() : postLogged(ruleActivityKey(rule), groups) },
-      { label: "Undo", onClick: () => { worldsUndoEntry(created); rest.forEach((x) => worldsUndoEntry(x, { quiet: true })); } });
+    // Post = your day when this finished it, else the one check-in. A big moment stays up longer.
+    showToast(msg, { label: "Post", onClick: () => { if (!(listDone || complete) || !postDay(listDone ? "" : after.id)) postLogged(ruleActivityKey(rule), groups, after.id); } },
+      { label: "Undo", onClick: () => { worldsUndoEntry(created); rest.forEach((x) => worldsUndoEntry(x, { quiet: true })); } },
+      { stay: everyone || listDone || moved || complete ? 8000 : 4500 });
     const finished = prevLeft > 0 && !now.left && !already;
     if (finished) worldsCelebrated[key] = getTodayKey();
     if (finished || listDone) holdPlaces(1800);   // long enough to enjoy it before anything moves
@@ -6528,7 +6659,7 @@
     const count = all ? `<button type="button" class="td-new" data-week-today aria-label="${all} done today. See them">${all} done${svgIcon("chevron-right", "icon-sm")}</button>` : "";
     const add = more ? `<button type="button" class="td-all" data-nx-more data-td-focus="more" data-td-place="more">${svgIcon("sparkle", "icon-sm")}One more thing</button>` : "";
     if (!rows.length) return `<section class="nx is-done" aria-label="Up next">
-        <span class="nx-tick" aria-hidden="true">${svgIcon("check", "")}</span><h3>${more ? "Your list is done" : "That’s everything for today"}</h3><p>${more ? "Anything more is a bonus." : "No tasks left. Enjoy the rest of your day."}</p><button type="button" class="br-post" data-post-day>${FEED_SHARE_SVG}Post your day</button>${count}${add}
+        <span class="nx-tick" aria-hidden="true">${svgIcon("check", "")}</span><h3>${more ? "Your list is done" : "That’s everything for today"}</h3><p>${more ? "Anything more is a bonus." : "No tasks left. Enjoy the rest of your day."}</p>${dayToPost() ? `<button type="button" class="br-post" data-post-day>${FEED_SHARE_SVG}Post your day</button>` : `<p class="nx-posted">${svgIcon("check", "icon-sm")}Your day is posted</p>`}${count}${add}
       </section>`;
     const say = open && ai.nextKey === JSON.stringify(nextFacts(next)) && briefAiHtml(ai.next) || nextSay(next);
     return `<section class="nx" aria-label="Up next">
@@ -6541,16 +6672,10 @@
   function didListHtml(items, not = "Not done") {
     return `<ul class="did">${items.map(({ rule, value }) => `<li class="${value > 0 ? "" : "is-not"}">${checkinTile(rule)}<span>${escapeHtml(checkinName(rule))}</span><em>${!(value > 0) ? not : wtRuleIsCounter(rule) ? escapeHtml(wtAmount(value, rule)) : svgIcon("check", "icon-sm")}</em></li>`).join("")}</ul>`;
   }
-  // What you've logged today, turned into a post: one check-in, starting on the communities it counts
-  // in, or your whole day for the Feed. It's logged already, so nothing counts twice.
-  function postLogged(id, communityIds = []) {
-    openPostComposer({ communityIds, shown: todaysProgress().filter((p) => !id || p.key === id) });
-  }
-  // The recap belongs to no one community, so it starts as words for the Feed.
-  function postRecap() {
-    const { did, streak } = yesterdayFacts(briefTiles());
-    const items = did.map((x) => didText(x.rule, x.value));
-    openPostComposer({ caption: `Yesterday: ${items.slice(0, 5).join(", ")}${items.length > 5 ? ` and ${items.length - 5} more` : ""}.${streak > 1 ? ` ${streak} days in a row.` : ""}`, communityIds: [] });
+  // One check-in you just logged, as a post for the communities it counts in. It's logged already,
+  // so nothing counts twice.
+  function postLogged(id, communityIds, placeId) {
+    openPostComposer({ communityIds, shown: todaysProgress(placeId).filter((p) => p.key === id) });
   }
 
   // The ways in, in plain words: all three on an empty Today, the ones that fit on each side.
@@ -7078,7 +7203,7 @@
     if (q("[data-cm-compete]")) { showCompete(!worldsCompete); return; }
     if (q("[data-cm-edit]")) { setWorldsArranging(!worldsArranging); return; }
     if (q("[data-week]")) { openWeek(); return; }
-    if (q("[data-post-day]")) { postLogged(); return; }
+    if (q("[data-post-day]")) { postDay(); return; }
     if (q("[data-week-today]")) { openWeek("", todayIso); return; }
     const race = q("[data-race]");
     if (race) { state.communityHubTab = "leaderboard"; state.communityLeaderboardPeriod = "weekly"; openWorldCommunity(race.dataset.race); return; }
@@ -7137,7 +7262,7 @@
     if (!t) return;
     const act = q("[data-wt-activity]");
     if (act) { openWorldActivity(t.id, { postId: act.dataset.wtPost || "" }); return; }
-    if (q("[data-wt-share]")) { openShareSheetForTile(key); return; }
+    if (q("[data-wt-share]")) { postDay(t.id); return; }
     const onFeed = q("[data-wt-onfeed]");
     if (onFeed) { openFeedPostOverlay(onFeed.dataset.wtOnfeed); return; }
     if (!q("[data-world-open]")) return;
@@ -9989,8 +10114,7 @@
     if (menuBtn) { toggleFeedMenu(menuBtn); return; }
     const msgBtn = event.target.closest("[data-feed-menu-msg]");
     if (msgBtn) { messageFromFeed(msgBtn); return; }
-    const actShareBtn = event.target.closest("[data-act-share]");
-    if (actShareBtn) { openShareSheetForItem(actShareBtn.dataset.actShare); return; }
+
     const onFeed = event.target.closest("[data-act-open-feed]");
     if (onFeed) { openFeedPostOverlay(onFeed.dataset.actOpenFeed); return; }
     const cDel = event.target.closest("[data-act-comment-del]");
@@ -10147,17 +10271,8 @@
     render();
   }
 
-  // ── Post a day (the share sheet) ─────────────────────────────────────────────────────────
-  // From a finished card or one of my Activity items: words and/or a photo about that day, for the
-  // community it belongs to, the Feed, or both.
-  // In the community they go on my day in Activity, where everyone in it already sees the check-ins.
-  // On the Feed it's a NEW post with its own thread (share_to_feed, share-to-feed.sql), so what
-  // people write in Activity never leaks. Its photo is a copy under personal/<me>/…, the original
-  // stays private to members. It carries a stat card and the check-ins I left on. No points change.
-  let shareSheet = null;                 // { src, toGroup, toProfile, off: Set of check-ins left out, caption, file, previewUrl, error, posting, snapshot }
   let myProfilePostItems = [];           // MY profile-target posts (the Friends feed = followed + me)
   let mySharedPosts = {};                // Activity post id -> the Feed post id made from it (shared_from)
-  const SHARE_DB_NOTICE = "Posting isn’t working right now. Please try again later.";
 
   // My own profile-target posts: the Friends feed includes me, and shared_from tells each Activity
   // item / tile whether its day is already on the Feed. One read; also refreshed after a share.
@@ -10182,42 +10297,7 @@
     } catch (e) { /* best-effort */ }
   }
 
-  function shareDbNotice(err) {
-    if (!err) return SHARE_DB_NOTICE;
-    const code = String(err.code || "").toUpperCase();
-    const msg = String(err.message || "");
-    if (isMissingTableError(err) || code === "42703" || code === "PGRST202" || /could not find the function|share_to_feed|column .* does not exist/i.test(msg)) return SHARE_DB_NOTICE;
-    return msg || "Couldn't reach the server";
-  }
-
-  // The stat-card data for a (world, day): today reads the live tile numbers (check-ins, streak,
-  // rank); an older day counts the rules logged that day. Chips ride along as labeled items.
-  function activityShareSnapshot(communityId, date, chips) {
-    const community = (state.communities || []).find((c) => c.id === communityId);
-    if (!community) return null;
-    const rules = (community.system.rules || []).map(scoring.normalizeRule);
-    const snap = { kind: "statcard", world: community.name || "Community", worldId: communityId, date: date, done: 0, total: rules.length, pct: 0, streak: 0, rank: 0, size: (community.members || []).length,
-      items: (chips || []).map((c) => {
-        const rule = rules.find((r) => r.id === c.ruleId);
-        return rule ? progressItem(rule, numberOrDefault(c.amount, 0), rule.dailyTarget) : { kind: "progress", label: c.label || "Logged", amount: numberOrDefault(c.amount, 0), unit: c.unit || "" };
-      }) };
-    if (date === getTodayKey()) {
-      const tile = buildWorldTiles().find((t) => t.type === "community" && t.id === communityId);
-      if (tile) {
-        try { const counts = worldCheckinCounts(tile); snap.done = numberOrDefault(counts.done, 0); snap.total = numberOrDefault(counts.total, rules.length); } catch (e) { /* fall through to the entry count */ }
-      }
-      try { snap.streak = coachContextStreak({ type: "community", id: communityId, community: community }); } catch (e) { snap.streak = 0; }
-      try { snap.rank = worldMyRank(community); } catch (e) { snap.rank = 0; }
-    }
-    if (!snap.done) {
-      const logged = new Set(getCommunityEntriesForMemberOnDate(communityId, "me", date).filter((e) => numberOrDefault(e.amount, 0) > 0).map((e) => e.ruleId));
-      snap.done = logged.size;
-    }
-    snap.pct = snap.total ? Math.round(100 * Math.min(snap.done, snap.total) / snap.total) : 0;
-    return snap;
-  }
-
-  // The stat card: drawn from the snapshot in the sheet AND on the Feed post (never an image).
+  // A day's card (see dayCard): on the post page, and on the Feed post made from that day (never an image).
   function renderShareStatCard(sc) {
     const done = numberOrDefault(sc.done, 0), total = numberOrDefault(sc.total, 0);
     const ring = total ? `${done}/${total}` : "✓";
@@ -10237,236 +10317,6 @@
     const plain = (myProfilePostItems || []).find((it) => String(it.entry.id) === id) || profilePostItemCache.get(id);
     if (plain && !plain.activity) { openPostOverlay(plain); return; }
     openEntryPost(id);
-  }
-
-  // One of MY Activity items is in the community already, so this only offers the Feed. A day with
-  // no anchor yet gets one first (the post references it through shared_from).
-  async function openShareSheetForItem(itemId) {
-    const item = feedItemById(String(itemId));
-    if (!item || !item.activity || item.entry.userId !== "me") return;
-    let srcId = String(item.entry.id);
-    if (!item.activity.anchor) {
-      srcId = await activityEnsureAnchor(item);
-      if (!srcId) return;
-    }
-    if (mySharedPosts[srcId]) { showToast("Already on the feed"); openEntryPost(mySharedPosts[srcId]); return; }
-    openShareSheet({
-      id: srcId, communityId: item.activity.communityId, date: item.activity.date,
-      chips: item.activity.chips || [], texts: item.activity.texts || [], photoPath: (item.activity.photos || [])[0] || "",
-      worldName: (item.community && item.community.name) || ""
-    });
-  }
-  // From a finished card: my day anchor for today in that community (created if missing).
-  async function openShareSheetForTile(key) {
-    const t = worldTileFromKey(key);
-    if (!t || t.type !== "community") return;
-    const today = getTodayKey();
-    let anchor = (communityActivityByCommunity[t.id] || []).find((a) => a.entry.userId === "me" && a.entry.activityAnchor && a.entry.activityDate === today);
-    if (!anchor) {
-      const uid = state.account && state.account.userId;
-      const S = window.PointwellSignals;
-      if (!signalsReady() || !uid || !S || typeof S.ensureActivityPost !== "function") { showToast("Sign in to share"); return; }
-      const res = await S.ensureActivityPost(t.id, uid, today);
-      if (!res || res.error || !res.id) { showToast(activityDbNotice(res && res.error)); return; }
-      await loadCommunityPosts();
-      anchor = (communityActivityByCommunity[t.id] || []).find((a) => String(a.entry.id) === String(res.id)) || { entry: { id: res.id, message: "", photoPath: "" } };
-    }
-    const { id, message, photoPath } = anchor.entry;
-    const hidden = checkinPrefs(key).hidden;
-    openShareSheet({
-      id: String(id), communityId: t.id, date: today, community: message || photoPath ? null : t.community,
-      chips: activityDayChips(t.id, today).filter((c) => !hidden.includes(c.ruleId)), texts: message ? [String(message)] : [], photoPath: photoPath || "", worldName: t.name || ""
-    });
-  }
-  // My logged rules for (world, day) as labeled chips — the same shape buildCommunityActivity makes.
-  function activityDayChips(communityId, date) {
-    const community = (state.communities || []).find((c) => c.id === communityId);
-    if (!community) return [];
-    const ruleById = {};
-    (community.system.rules || []).map(scoring.normalizeRule).forEach((r) => { ruleById[r.id] = r; });
-    const byRule = {};
-    getCommunityEntriesForMemberOnDate(communityId, "me", date).forEach((e) => { const n = numberOrDefault(e.amount, 0); if (n > 0) byRule[e.ruleId] = (byRule[e.ruleId] || 0) + n; });
-    return Object.keys(byRule).map((rid) => {
-      const rule = ruleById[rid] || null;
-      return { ruleId: rid, icon: ruleIconSvg(rule || rid, "icon-xs"), text: entryMetricText({ ruleId: rid, amount: byRule[rid], label: rule ? rule.label : "Logged", unit: rule ? rule.unit : "" }, rule), label: rule ? rule.label : "Logged", amount: byRule[rid], unit: rule ? rule.unit : "" };
-    });
-  }
-
-  function openShareSheet(src) {
-    closeShareSheet({ silent: true });
-    els.toast.classList.remove("show");   // it would sit on top of the sheet
-    shareSheet = {
-      src: src, toGroup: !!src.community, toProfile: !src.community, off: new Set(), caption: (src.texts || []).join("\n"), file: null, previewUrl: "",
-      error: "", posting: false, snapshot: activityShareSnapshot(src.communityId, src.date, src.chips)
-    };
-    if (els.shareSheetPhoto) {
-      els.shareSheetPhoto.onchange = () => {
-        const f = els.shareSheetPhoto.files && els.shareSheetPhoto.files[0];
-        els.shareSheetPhoto.value = "";
-        if (f) shareSheetChoosePhoto(f);
-      };
-    }
-    renderShareSheet();
-    try {
-      if (window.history && typeof window.history.pushState === "function") window.history.pushState({ pw: navSnapshot(), sheet: "share" }, "");
-    } catch (e) { /* sandboxed host */ }
-    document.addEventListener("keydown", onShareSheetKey);
-    setTimeout(() => { const ta = document.querySelector("[data-share-sheet] [data-share-caption]"); if (ta) { try { ta.focus({ preventScroll: true }); } catch (e) { /* ignore */ } } }, 60);
-  }
-  function closeShareSheet(opts) {
-    opts = opts || {};
-    if (!shareSheet) return;
-    if (shareSheet.previewUrl) { try { URL.revokeObjectURL(shareSheet.previewUrl); } catch (e) { /* ignore */ } }
-    shareSheet = null;
-    leave(document.querySelector("[data-share-sheet]"));
-    document.removeEventListener("keydown", onShareSheetKey);
-    if (!opts.fromPop && !opts.silent) {
-      try { if (window.history && window.history.state && window.history.state.sheet === "share") window.history.back(); } catch (e) { /* ignore */ }
-    }
-  }
-  function onShareSheetKey(e) { if (e.key === "Escape" && !(shareSheet && shareSheet.posting)) closeShareSheet(); }
-
-  function sharePlaces(s) {
-    return [s.toGroup && s.src.worldName, s.toProfile && "feed"].filter(Boolean).join(" + ");
-  }
-  function syncShareAction(back) {
-    const s = shareSheet;
-    const ready = s.caption.trim() || s.file || s.src.photoPath;
-    const places = sharePlaces(s);
-    const button = back.querySelector("[data-share-post]");
-    button.disabled = s.posting || !ready || !places;
-    button.textContent = s.posting ? "Posting…" : !ready ? "Say something or add a photo" : places ? "Post to " + (s.toGroup && s.toProfile ? "both" : places) : "Pick who sees it";
-  }
-
-  function renderShareSheet() {
-    const s = shareSheet;
-    if (!s) return;
-    let back = document.querySelector("[data-share-sheet]");
-    if (!back) {
-      back = document.createElement("div");
-      back.className = "post-overlay-backdrop";
-      back.setAttribute("data-share-sheet", "");
-      back.innerHTML = `<div class="post-overlay-sheet share-sheet" role="dialog" aria-modal="true" aria-labelledby="shareSheetTitle">
-          <div class="post-overlay-bar share-bar">
-            <span class="post-overlay-grab" aria-hidden="true"></span>
-            <b class="share-title" id="shareSheetTitle">Post your day</b>
-            <button type="button" class="post-overlay-close" data-share-close aria-label="Close">✕</button>
-          </div>
-          <div class="post-overlay-scroll share-body"></div>
-        </div>`;
-      document.body.appendChild(back);
-      back.addEventListener("click", onShareSheetClick);
-      back.addEventListener("input", (e) => {
-        const ta = e.target.closest("[data-share-caption]");
-        if (!ta || !shareSheet) return;
-        shareSheet.caption = ta.value;
-        syncShareAction(back);
-        if (shareSheet.error) { shareSheet.error = ""; back.querySelector(".share-msg")?.remove(); }
-      });
-    }
-    const { src } = s;
-    const body = back.querySelector(".share-body");
-    const photo = s.previewUrl ? `<div class="share-photo"><img src="${escapeHtml(s.previewUrl)}" alt="Your photo"></div>`
-      : src.photoPath ? `<div class="ig-photo share-photo" data-entry-photo="${escapeHtml(src.photoPath)}" role="img" aria-label="Your photo"><img alt="" loading="lazy"></div>` : "";
-    const chips = s.toProfile ? feedChipsHtml(src.chips.map((c, i) => ({ on: !s.off.has(i), attr: `data-share-chip="${i}"`, icon: c.icon || "", text: c.text || c.label || "" }))) : "";
-    const mine = feedRow(s.toProfile, "data-share-to=\"toProfile\"");
-    const canProfile = !mySharedPosts[src.id];
-    const rows = src.community ? audienceRow(s.toGroup, "data-share-to=\"toGroup\"", communityFaceHtml(src.community), src.worldName, communityReach(src.community)) + (canProfile ? mine : "") : mine;
-    const top = body.scrollTop;
-    back.querySelector("[data-share-close]").disabled = s.posting;
-    body.innerHTML = `
-          ${s.snapshot ? renderShareStatCard(s.snapshot) : ""}
-          <div class="share-write">
-            <textarea class="share-caption" data-share-caption rows="3" maxlength="${POST_CAPTION_MAX}" placeholder="How did it go?" aria-label="Caption">${escapeHtml(s.caption || "")}</textarea>
-            ${photo}
-            <button type="button" class="share-pick" data-share-pick>${svgIcon("image", "icon-sm")}${photo ? "Change photo" : "Add a photo"}</button>
-          </div>
-          <section class="pc-audience" aria-label="Who sees it"><h3>Who sees it?</h3><div class="pc-sees">${rows.split("role=\"checkbox\"").length > 2 ? rows : rows.replace("<button", "<button disabled")}</div></section>
-          ${chips}
-          ${s.error ? `<div class="share-msg act-msg is-err" role="alert">${escapeHtml(s.error)}</div>` : ""}
-          <button type="button" class="share-cta" data-share-post></button>`;
-    body.scrollTop = top;
-    paintWorldFaces(back);
-    syncShareAction(back);
-    bindEntryPhotos(back);   // ✕ / backdrop / Escape / hardware Back close the sheet
-  }
-
-  function onShareSheetClick(event) {
-    const back = document.querySelector("[data-share-sheet]");
-    if (!shareSheet || !back) return;
-    if (event.target === back) { if (!shareSheet.posting) closeShareSheet(); return; }
-    const t = event.target;
-    if (t.closest("[data-share-close]")) { closeShareSheet(); return; }
-    const to = t.closest("[data-share-to]");
-    const chip = t.closest("[data-share-chip]");
-    if (to || chip) {
-      if (to) shareSheet[to.dataset.shareTo] = !shareSheet[to.dataset.shareTo];
-      else { const i = Number(chip.dataset.shareChip); if (!shareSheet.off.delete(i)) shareSheet.off.add(i); }
-      renderShareSheet();
-      back.querySelector(to ? `[data-share-to="${to.dataset.shareTo}"]` : `[data-share-chip="${chip.dataset.shareChip}"]`)?.focus({ preventScroll: true });
-      return;
-    }
-    if (t.closest("[data-share-pick]")) { if (els.shareSheetPhoto) els.shareSheetPhoto.click(); return; }
-    if (t.closest("[data-share-post]")) submitShareSheet();
-  }
-  function shareSheetChoosePhoto(file) {
-    if (!shareSheet || !file) return;
-    if (!/^image\//i.test(file.type || "")) { showToast("That's not an image — choose a photo"); return; }
-    if (shareSheet.previewUrl) { try { URL.revokeObjectURL(shareSheet.previewUrl); } catch (e) { /* ignore */ } }
-    shareSheet.file = file;
-    shareSheet.previewUrl = URL.createObjectURL(file);
-    shareSheet.error = "";
-    renderShareSheet();
-  }
-
-  async function submitShareSheet() {
-    const s = shareSheet;
-    if (!s || s.posting) return;
-    const { src } = s;
-    const caption = s.caption.trim().slice(0, POST_CAPTION_MAX);
-    const uid = state.account && state.account.userId;
-    const S = window.PointwellSignals;
-    if (!signalsReady() || !uid) { showToast("Sign in to post"); return; }
-    const places = sharePlaces(s);
-    s.posting = true; s.error = ""; renderShareSheet();
-    const fail = (msg) => { throw { shareError: msg }; };
-    const upload = async (folder) => {
-      const up = await S.uploadEntryPhoto(s.file, folder);
-      if (up.error || !up.path) fail(up.error?.message || "Couldn't upload the photo");
-      return up.path;
-    };
-    try {
-      if (s.toGroup) {
-        const patch = { caption: caption || null };
-        if (s.file) patch.photo_path = await upload(src.communityId + "/" + uid);
-        const res = await S.updatePost(src.id, uid, patch);
-        if (res.error) fail(activityDbNotice(res.error));
-        s.toGroup = false; src.community = null;   // it's there now: a retry only does what's left
-        s.inGroup = true;
-      }
-      if (s.toProfile) {
-        let photoPath = null;
-        if (s.file) photoPath = await upload("personal/" + uid);
-        else if (src.photoPath) {
-          const copy = await S.copyEntryPhoto(src.photoPath, "personal/" + uid);
-          if (copy.error || !copy.path) fail(copy.error?.message || "Couldn't copy the photo");
-          photoPath = copy.path;
-        }
-        const snapshot = s.snapshot && Object.assign({}, s.snapshot, { items: s.snapshot.items.filter((_, i) => !s.off.has(i)) });
-        const res = await S.shareToFeed(src.id, caption, photoPath, snapshot);
-        if (res.error || !res.id) fail(shareDbNotice(res.error));
-        mySharedPosts[src.id] = String(res.id);
-      }
-    } catch (e) {
-      s.error = (s.inGroup ? `It’s in ${src.worldName}, but not on the feed yet. ` : "") + ((e && e.shareError) || "Couldn't reach the server");
-    }
-    s.posting = false;
-    const feedId = mySharedPosts[src.id];
-    if (!s.error) closeShareSheet(); else renderShareSheet();
-    await Promise.all([s.inGroup && loadCommunityPosts(), feedId && loadMyProfilePosts()]);
-    refreshActiveFeedSurface();
-    refreshCheckinSurfaces();
-    if (!s.error) showToast("Posted to " + places, { label: "View", onClick: () => s.inGroup ? openWorldActivity(src.communityId, { postId: src.id }) : openEntryPost(feedId) });
   }
 
   // ── Community Activity (feat/community-activity) ─────────────────────────────────────────
@@ -10680,15 +10530,9 @@
     const canDelete = isMe && a.anchor && isDbEntryId(id) && (a.kind === "message" || hasNote);
     const delLabel = (entry.activityAnchor || entry.activityMessage) ? (a.kind === "message" ? "Delete message" : "Delete note") : "Delete post";
     const delBtn = canDelete ? `<button type="button" class="act-btn act-del" data-feed-delete="${escapeHtml(id)}" aria-label="${delLabel}">${svgIcon("trash", "icon-xs")}</button>` : "";
-    // Post to feed (mine only): already shared → "On the feed ✓" opens the Feed post; a + composer post
-    // that also went to the Feed is already there.
-    let shareBtn = "";
-    if (isMe && canReact) {
-      const feedId = mySharedPosts[id] || "";
-      if (feedId) shareBtn = `<button type="button" class="act-btn act-share is-on" data-act-open-feed="${escapeHtml(feedId)}" aria-label="Open the feed post">On the feed ✓</button>`;
-      else if (entry.hasProfileTarget) shareBtn = `<button type="button" class="act-btn act-share is-on" data-act-open-feed="${escapeHtml(id)}" aria-label="Open the feed post">On the feed ✓</button>`;
-      else shareBtn = `<button type="button" class="act-btn act-share" data-act-share="${escapeHtml(id)}">${FEED_SHARE_SVG}Post to feed</button>`;
-    }
+    // Mine and on the feed too: a tick that opens it there.
+    const feedId = isMe && canReact ? mySharedPosts[id] || (entry.hasProfileTarget ? id : "") : "";
+    const feedTick = feedId ? `<button type="button" class="act-btn act-share is-on" data-act-open-feed="${escapeHtml(feedId)}" aria-label="Open the feed post">On the feed ✓</button>` : "";
     return `
       <article class="act-item${a.kind === "message" ? " is-message" : ""}${activityHighlightId === id ? " is-highlight" : ""}" data-feed-entry="${escapeHtml(id)}" data-act-item="1">
         <div class="act-head">
@@ -10699,7 +10543,7 @@
           ${pts}
         </div>
         ${texts}${photos}${chips}
-        <div class="act-actions">${likeBtn}${commentBtn}${shareBtn}${delBtn}</div>
+        <div class="act-actions">${likeBtn}${commentBtn}${feedTick}${delBtn}</div>
         ${renderActivityThread(item, social, canReact)}
       </article>`;
   }
@@ -10861,14 +10705,11 @@
     const peek = c
       ? `<button type="button" class="wt-peek" data-wt-activity="${escapeHtml(key)}" data-wt-post="${escapeHtml(c.postId || "")}" aria-label="Open Activity: ${escapeHtml(c.name)} commented ${escapeHtml(c.body)}">${FEED_COMMENT_SVG}<span><b>${escapeHtml(c.name)}:</b> ${escapeHtml(c.body)}</span></button>`
       : "";
-    const today = getTodayKey();
-    const anchor = t && (communityActivityByCommunity[t.id] || []).find((a) => a.entry.userId === "me" && a.entry.activityAnchor && a.entry.activityDate === today);
-    const feedId = anchor && mySharedPosts[String(anchor.entry.id)];
-    const noted = anchor && (anchor.entry.message || anchor.entry.photoPath);
+    // Who has your day, and the way to post it to whoever doesn't.
+    const out = dayIsOut([t.id], todaysProgress(t.id));
     const button = (attr, on, label) => `<button type="button" class="wt-note-btn wt-share-btn${on ? " is-on" : ""}" ${attr}>${on ? "" : FEED_SHARE_SVG}${label}</button>`;
-    const share = `data-wt-share="${escapeHtml(key)}"`;
-    if (!noted && !feedId) return `${peek}<div class="wt-row2">${button(share, false, "Post your day")}</div>`;
-    return `${peek}<div class="wt-row2">${noted ? button(`data-wt-activity="${escapeHtml(key)}" data-wt-post="${escapeHtml(anchor.entry.id)}"`, true, "In the community ✓") : button(share, false, "Post to community")}${feedId ? button(`data-wt-onfeed="${escapeHtml(feedId)}"`, true, "On the feed ✓") : button(share, false, "Post to feed")}</div>`;
+
+    return `${peek}<div class="wt-row2">${out.in.length ? button(`data-wt-activity data-wt-post="${escapeHtml(myDayIn(t.id).id)}"`, true, "In the community ✓") : ""}${out.feed ? button(`data-wt-onfeed="${escapeHtml(out.feed)}"`, true, "On the feed ✓") : ""}${out.in.length && out.feed ? "" : button("data-wt-share", false, "Post your day")}</div>`;
   }
   // One batched read: the newest comment on each of MY day anchors today (+ legacy comments on my
   // entries today), cached for the tiles. Runs after posts load, after a bell change, after I comment.
@@ -11158,6 +10999,20 @@
     activityDraft = { text: "", photo: null, attach: false, error: "", communityId: communityId || "" };
   }
 
+  // Words and a photo on my day there. It keeps every note, and shows the newest photo. `once` = it may
+  // be a second try, so words that are already on it aren't added again.
+  async function addToMyDay(communityId, text, photoPath, once) {
+    const S = window.PointwellSignals, uid = state.account.userId;
+    const made = await S.ensureActivityPost(communityId, uid, getTodayKey());
+    if (!made || made.error || !made.id) return { error: made?.error || true };
+    const loaded = myDayIn(communityId), row = String(loaded?.id) === String(made.id) ? null : await S.fetchPostById(made.id);
+    const had = String((row ? row.caption : loaded?.message) || ""), patch = {};
+    if (text && !(once && (had === text || had.endsWith("\n" + text)))) patch.caption = had ? had + "\n" + text : text;
+    if (photoPath) patch.photo_path = photoPath;
+    const saved = Object.keys(patch).length ? await S.updatePost(made.id, uid, patch) : null;
+    return saved?.error ? { error: saved.error } : { id: String(made.id) };
+  }
+
   async function postActivityMessage(world) {
     const community = world && world.community;
     if (!community || activityPosting) return;
@@ -11181,18 +11036,8 @@
         photoPath = up.path;
       }
       if (activityDraft.attach) {
-        const res = await S.ensureActivityPost(community.id, uid, getTodayKey());
-        if (!res || res.error || !res.id) fail(activityDbNotice(res && res.error));
-        let prevText = "", prevPhoto = "";
-        const loaded = (communityActivityByCommunity[community.id] || []).find((a) => String(a.entry.id) === String(res.id));
-        if (loaded) { prevText = String(loaded.entry.message || ""); prevPhoto = String(loaded.entry.photoPath || ""); }
-        else { const row = await S.fetchPostById(res.id); if (row) { prevText = String(row.caption || ""); prevPhoto = String(row.photo_path || ""); } }
-        const patch = {};
-        if (text) patch.caption = prevText ? prevText + "\n" + text : text;   // append — the day keeps every note
-        if (photoPath) patch.photo_path = photoPath;                            // the newest photo shows on the day
-        else if (!prevPhoto) patch.photo_path = null;
-        const up2 = await S.updatePost(res.id, uid, patch);
-        if (up2 && up2.error) fail(activityDbNotice(up2.error));
+        const res = await addToMyDay(community.id, text, photoPath);
+        if (res.error) fail(activityDbNotice(res.error));
       } else {
         const cp = await S.createPost(uid, text, photoPath || null, [], true, "message");   // Activity only, never the Feed
         if (!cp || cp.error || !cp.post) fail(activityDbNotice(cp && cp.error));
@@ -12071,8 +11916,7 @@
     if (rule) return "";
     if (i > -1 && span < TREND_WEEKS) {
       const d = t.days[i], items = d.rules.map((r) => ({ rule: r, value: numberOrDefault(d.values[r.id], 0) })).sort((a, b) => (b.value > 0) - (a.value > 0));
-      const recap = weekSheet && !trendNow.world && d.done && (i === t.today || at === offsetDate(-1));
-      return `<section class="tr-card tr-day"><h4>${escapeHtml(trendDayName(at))}</h4>${didListHtml(items, i === t.today ? "Not yet" : undefined)}${recap ? `<button type="button" class="br-post" data-brief-post>${FEED_SHARE_SVG}Make it a post</button>` : ""}</section>`;
+      return `<section class="tr-card tr-day"><h4>${escapeHtml(trendDayName(at))}</h4>${didListHtml(items, i === t.today ? "Not yet" : undefined)}</section>`;
     }
     const [from, to] = i > -1 ? [i, i + 7] : trendPage();
     const rows = t.rules.map((r) => {
@@ -12239,7 +12083,6 @@
     bindTrends(back);
     back.addEventListener("click", (e) => {
       if (e.target === back || e.target.closest("[data-week-close]")) closeWeek();
-      if (e.target.closest("[data-brief-post]")) { const today = trendView.at === todayIso; closeWeek({ silent: true }); if (today) postLogged(); else postRecap(); }
     });
     document.addEventListener("keydown", onWeekKey);
     try { window.history.pushState({ pw: navSnapshot(), sheet: "week" }, ""); } catch (e) { /* sandboxed host */ }
@@ -16480,7 +16323,7 @@
         // Don't hijack the tap when the photo sits inside a post-open tile/card (profile grid +
         // list) — let the click bubble so the tile opens the full post via openEntryPost. Photos
         // elsewhere (feed cards) keep the open-in-new-tab affordance.
-        if (!thumb.closest("[data-profile-post]")) {
+        if (!thumb.closest("[data-profile-post], #postComposerMount")) {
           thumb.addEventListener("click", () => { try { window.open(url, "_blank", "noopener"); } catch (e) { /* ignore */ } });
         }
       }).catch(() => { thumb.classList.add("is-unavailable"); });
@@ -20462,7 +20305,7 @@
     else if (a === "new-world-community") openAddWorld("community");
   });
 
-  // action = { label, onClick } adds a button (e.g. "Undo") and keeps the toast up longer.
+  // action = { label, onClick } adds a button (e.g. "Undo") and keeps the toast up longer. { stay } says how long.
   function showToast(message, ...actions) {
     clearTimeout(toastTimer);
     els.toast.textContent = "";
@@ -20480,7 +20323,8 @@
       els.toast.appendChild(b);
     });
     els.toast.classList.add("show");
-    toastTimer = setTimeout(() => els.toast.classList.remove("show"), actions.length ? 4500 : 2200);
+    const stay = actions.find((action) => action?.stay)?.stay || (actions.some(Boolean) ? 4500 : 2200);
+    toastTimer = setTimeout(() => els.toast.classList.remove("show"), stay);
   }
 
   function makeId(prefix) {

@@ -78,17 +78,18 @@ repeat them and the app stays consistent.
   once however many communities count it, and each with its true reason: a group streak that needs you, days in a row, "Puts you ahead of Priya", who has
   done it already. Something you've never done comes after your habits and only with a reason (`tryNext`). One tap logs
   it in every place it counts (Undo takes all of it back). **What you finish leaves the list**; "2 done ›" opens today in Your week. When nothing is left it
-  says so and offers **Post your day**. The rest don't change under your finger. **One more thing** at the bottom adds the next best one. The app picks
+  says so and offers **Post your day** (then "Your day is posted"). The rest don't change under your finger. **One more thing** at the bottom adds the next best one. The app picks
   (instant, always true); AI may only word the line over the list.
 - **Certain days:** a check-in can be for some days of the week only (`rule.days`, "Which days?" in its editor, `isDueOn`). On the others it isn't in Up next,
   your ring or Coach's reminders, breaks no streak and never counts against your week. You can still log it.
 - **Your week** (`weekCardHtml`, `openWeek`): the percent, a bar a day, against last week, then what's **Strongest** and what's **Slipping** or
   **Picking up** (seven days against the seven before; a day still open never counts against you). Tap it for the same Trends as a goal's
-  page, over everything you do. A check-in that counts in two places is one. "Make it a post" shows there when you tap today or yesterday. A
+  page, over everything you do. A check-in that counts in two places is one. Nothing is posted from there. A
   community's page has the same week as one slim row (`statsStripHtml`) with your place and streak; a zero is left out.
 - **A check-in is a slim row** wherever you log it (Today, a community's or goal's page): its picture with today's progress drawn around it,
   and **one control on the right that logs it**: a round tick for done / not done (tap again to take it back), a "+ amount" pill for amounts.
-  A toast with **Post** and **Undo** follows;
+  A toast with **Post** and **Undo** follows, and stays about 8 seconds after a big moment (you moved up, your list or a community is done,
+  everyone is in);
   tapping the name opens the log sheet (other amounts, "Not today", today's entries). Logging never posts by itself: **Post** opens the post page with it already on. A timer check-in has Start there instead (then its running clock), a watch-or-band one Connect or a watch.
   Counters keep a + after the goal is met. A page shows four rows, then "Show all" (more than eight get a "Find a check-in" box).
 - **A check-in's picture** (`checkinTile`): a white icon on its own rich color with a soft glow, found from its name; a letter only when nothing
@@ -107,9 +108,15 @@ repeat them and the app stays consistent.
 - **Every community and goal has a face** (`worldFaceHtml`): its picture, or a colored badge with an icon or
   initials from its name. Squares are places, circles are people. Use it wherever one is listed. The owner
   sets the picture on its page or in its settings.
-- **Finishing a community's check-ins offers one "Post your day" button** on its page. The sheet asks who sees it: the community (on;
-  goes on your day in its Activity), the Feed (off), or both. It needs words or a photo. On the
-  Feed post you can leave check-ins out.
+- **One post page** (`openPostComposer`) for everything you post. Don't bring back a second screen or sheet. Ways in: "+", **Post** on the toast,
+  **Post your day**, the box on Feed (New post on your profile), and a community's message box. Each opens it with the right things on;
+  Back and ✕ return you to where you were.
+- **Post your day** (`postDay`) shows when you finish Up next or a community's check-ins. Today's check-ins are on it (✕ takes one off, Add progress
+  puts it back). For one community its progress card is on top (`dayCard`, a snapshot kept on the feed post). The communities start on, the Feed off.
+  In a community the words and photo go **on your day** in its Activity (`addToMyDay`), never as a second item beside it. Whoever has it already
+  isn't offered again: the button stays to add the other side, with your words filled in, and is gone when both have it (`dayIsOut`).
+- **When only part of a post goes through** (`sendPost`), the message says who it didn't reach and **Try again** sends only that part. If nothing
+  went out, the page stays with your words on it.
 - **Group streak** (the flame on a community card) = days in a row with at least two people in, so
   nobody carries it alone. Confetti plays when you finish your Up next list or a community, or everyone is in, never otherwise.
 - **The order of your communities is yours.** Only you change it, in Edit on Communities.
@@ -185,7 +192,7 @@ repeat them and the app stays consistent.
   ("Don't forget…"). No Edit, and no communities or goals listed. What you pick shows with its amount and an ✕. The main button appears once there is
   something to do and always says what will happen ("Log Workout", "Post to Dawn Patrol", "Post to feed").
   If what you typed fits several check-ins, all are added and you remove the ones you don't want. The old Add Entry page is gone.
-- **Anything you log can become a post:** Post on the toast, "Make it a post" on today or yesterday in Your week, or Post your day when you're done.
+- **Anything you log can become a post:** Post on the toast (your whole day there when it was the last one), or Post your day when you're done.
 - **Coach logs only where you say.** Its card has one row per check-in and a chip per place that counts it (all on;
   tap one off, or say "just <name>" / "everywhere"). Log it and Log & post use the ones left on, nothing else.
   There is no "log everywhere" switch.
@@ -200,7 +207,8 @@ repeat them and the app stays consistent.
   post" opens this same page. Photos and words live on the post, never on the check-in: a public community's
   check-ins can be read on profiles.
 - **What counts as a post:** Logs live in each community's Activity. A Feed post (also on your profile) is a
-  deliberate share with a caption and/or photo. "Post to feed" from Activity creates a new post with its own thread (Activity comments never leak).
+  deliberate share with a caption and/or photo. Posting your day to both makes two linked posts (`shared_from`), each with its own thread (Activity
+  comments never leak). Activity has no post button of its own, only an "On the feed ✓" tick on yours.
   On a profile, Photos = pictures, Posts = everything posted there, words included.
 - **Onboarding (4 steps, shown once via `profiles.onboarding_completed`):** Welcome →
   Create profile (name, photo, public/private) → interests (popular + niche + add-your-own

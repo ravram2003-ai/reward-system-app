@@ -18,10 +18,10 @@ Do it once at desktop width and once at ~390px (phone).
 - [ ] Today has three parts and nothing to manage: the brief, Up next, Your week. No Edit, no "+ New", no switch.
 - [ ] The brief: a short warm headline, then one plain line: yesterday until you log something, then what's done and what's next; "That's everything" (or similar) only when it is. A counter short of its goal says "so far". No numbers badge in it.
 - [ ] The brief shows who you're closest to this week in points (two bars; tap opens that community's Standings) and up to three updates in words: what a friend did and when, with a cheer. No rings on people. With you in and nobody else it says so.
-- [ ] Up next: "Don't forget …" names one you haven't started, then three check-ins with a true reason each (days in a row, who did it, puts you ahead of someone, a group streak). One tap logs it everywhere it counts and Undo takes all of it back. A finished one leaves the list and "1 done ›" opens today; when nothing is left it says so and offers Post your day. Something never done only shows after your habits. "Not today" in its sheet swaps in another.
+- [ ] Up next: "Don't forget …" names one you haven't started, then three check-ins with a true reason each (days in a row, who did it, puts you ahead of someone, a group streak). One tap logs it everywhere it counts and Undo takes all of it back. A finished one leaves the list and "1 done ›" opens today; when nothing is left it says so and offers Post your day (once posted everywhere: "Your day is posted"). Something never done only shows after your habits. "Not today" in its sheet swaps in another.
 - [ ] Edit a check-in → Which days? → pick some: on other days it isn't in Up next, breaks no streak and doesn't lower your week, and it can still be logged. It survives a reload.
 - [ ] After a log, the toast has Post and Undo. Post opens the post page with that check-in on and its community chosen; nothing posts until you press the button.
-- [ ] Your week: percent, bars, against last week, Strongest and Slipping / Picking up. Tap opens the trends (Make it a post under today and yesterday); Back, Escape and ✕ close it. Logging one thing never lowers another's "of the last 7 days".
+- [ ] Your week: percent, bars, against last week, Strongest and Slipping / Picking up. Tap opens the trends, with no post button in them; Back, Escape and ✕ close it. Logging one thing never lowers another's "of the last 7 days".
 - [ ] Turn "Count it on Today" off for everything: a row says how many check-ins are hidden, and one tap brings them back (Undo works).
 - [ ] On a community's page, check-ins start with what you do most. Drag one in Edit and it stays where you put it; "Put what I do most first" undoes that.
 - [ ] Check-in icons have their own color and glow. Edit a check-in → Picture: an emoji you pick shows on Today, "+", its page and for the other members, and survives a reload; the first choice goes back to automatic.
@@ -47,8 +47,13 @@ Do it once at desktop width and once at ~390px (phone).
 - [ ] A hidden check-in is gone from Today and the community page but can still be logged from "+".
 - [ ] "+" has no Edit and no suggestions: the box, Choose a check-in, then Make it a post (optional).
 - [ ] Every community and goal shows its picture or a colored badge on Communities, "+", Edit and "Who sees it?". Settings → Add a picture changes it everywhere.
-- [ ] Finish a community's check-ins on its page → "Post your day": community on, Feed off, nothing posts without words or a photo. Post to both → it shows "In the community ✓" and "On the feed ✓".
-- [ ] A check-in you tapped off isn't on the profile post.
+- [ ] Finish a community's check-ins on its page → "Post your day" opens the post page: its progress card on top, today's check-ins from there, community on, Feed off. Nothing posts without words or a photo. Back and ✕ return to the same spot on its page.
+- [ ] Post it to the community only → "In the community ✓" and "Post your day" is still there. Tap it: only the Feed is offered, on, with your words. Then both ticks, no button. One item in Activity (your day, with the words on it), one post on the Feed.
+- [ ] The other way round (Feed first, then the community) works the same.
+- [ ] A check-in you took off isn't on the feed post. Add progress puts it back.
+- [ ] Finish Up next → "Post your day": every community today's check-ins count in is on, Feed off. Check-ins that are on another of today's day posts there aren't sent again.
+- [ ] Make one part fail (block `share_to_feed` in DevTools) and post to both → "Posted to … It didn't reach the feed." with Try again, which sends only that part. Fail everything → you stay on the page with your words.
+- [ ] The message after a log stays about 8 seconds when you moved up, finished your list or a community, or everyone is in. Post on it opens your day there when you just finished, else that one check-in.
 
 ## Timer, and watch or band
 - [ ] A timer check-in shows Start. Start → the clock runs on the row and in the bar over the tabs, on every screen and after a reload. Stop → the minutes count, Undo takes them off. Under a minute counts nothing.
@@ -67,7 +72,7 @@ Do it once at desktop width and once at ~390px (phone).
 
 ## Feed
 - [ ] Friends tab shows SHARED posts only (yours + people you follow); like + comment work inline. No bare logs.
-- [ ] A community's Activity → "Post to feed" opens the share sheet; a stat card alone can't post; after sharing the item shows "On the feed ✓".
+- [ ] A community's Activity has no "Post to feed" button. Your day there shows "On the feed ✓" once it's on the Feed, and a tap opens that post. Older posts with a progress card still show it.
 - [ ] Friends tab includes posts from friends you don't follow, right after a fresh load.
 - [ ] Discover tab loads with public shared posts (may be empty if none — that's expected).
 - [ ] The box at the top opens the composer with Feed already chosen; the button says "Post to feed" and the row says who sees it (private account: only friends; public: anyone). A post with only words shows under Posts on your profile.

@@ -111,14 +111,16 @@ async function checkScopedWrites() {
 
 async function checkPostAudience() {
   const { deepStrictEqual } = require("node:assert");
-  const [user, group, other, post, copy] = [1, 2, 3, 4, 5].map(n => "00000000-0000-0000-0000-00000000000" + n);
+  const [user, group, other, copy] = [1, 2, 3, 5].map(n => "00000000-0000-0000-0000-00000000000" + n);
+  let post = "";
   const calls = [];
   let rejectTargets = false, rejectCopy = false;
   const client = {
     from(table) {
       return { insert(row) {
         calls.push([table, row]);
-        if (table === "posts") return { select: () => ({ single: () => ({ data: { id: post } }) }) };
+        // The database refuses a post that is added and read back in one go, so nothing here can be read.
+        if (table === "posts") { post = row.id; return {}; }
         return rejectTargets ? { error: { message: "Not a member" } } : {};
       } };
     },
@@ -133,21 +135,26 @@ async function checkPostAudience() {
     assert((await signals.publishToAudience(user, " ", null, groups, true)).error, "stat alone cannot post");
     assert((await signals.publishToAudience(user, "Hello", null, [], false)).error, "no implicit audience");
     deepStrictEqual(calls, []);
-    deepStrictEqual(await signals.publishToAudience(user, "Hello", null, [], true), { feedId: post });
+    const alone = await signals.publishToAudience(user, "Hello", null, [], true);
+    assert(/^[0-9a-f-]{36}$/.test(post), "the post gets its id here");
+    deepStrictEqual(alone, { feedId: post });
     deepStrictEqual(calls, [
-      ["posts", { author_user: user, caption: "Hello", photo_path: null, activity: [], is_shared: true }],
+      ["posts", { author_user: user, caption: "Hello", photo_path: null, activity: [], is_shared: true, id: post }],
       ["post_targets", [{ post_id: post, target_type: "profile", target_id: user, points: 0 }]]
     ]);
     calls.length = 0;
-    deepStrictEqual(await signals.publishToAudience(user, "", "photo", groups, false), { groupPostId: post });
+    const got1 = await signals.publishToAudience(user, "", "photo", groups, false);
+    deepStrictEqual(got1, { groupPostId: post });
     deepStrictEqual(calls.slice(1), [["post_targets", groups.map(g => ({
       post_id: post, target_type: "community", target_id: g.id, points: 0
     }))]]);
     calls.length = 0;
-    deepStrictEqual(await signals.publishToAudience(user, "Hi", null, groups, true), { groupPostId: post, feedId: copy });
+    const got2 = await signals.publishToAudience(user, "Hi", null, groups, true);
+    deepStrictEqual(got2, { groupPostId: post, feedId: copy });
     deepStrictEqual(calls[2], ["share_to_feed", { p_src: post, p_caption: "Hi", p_photo_path: null, p_snapshot: null }]);
     rejectCopy = true;
-    deepStrictEqual(await signals.publishToAudience(user, "Hi", null, groups, true), { groupPostId: post, feedId: null });
+    const got3 = await signals.publishToAudience(user, "Hi", null, groups, true);
+    deepStrictEqual(got3, { groupPostId: post, feedId: null });
     calls.length = 0;
     rejectTargets = true;
     assert((await signals.publishToAudience(user, "Hi", null, groups, true)).error, "rejected audience");
@@ -157,5 +164,66 @@ async function checkPostAudience() {
   }
 }
 
-checkScopedWrites().then(checkPostAudience).then(() => console.log("Signals, scoped saves, post audiences and behind-predicate tests passed"))
+// The AI functions refuse with a status and a plain message; the app must show that message.
+async function checkAiRefusals() {
+  const { deepStrictEqual } = require("node:assert");
+  const sent = [];
+  let answer;
+  const refuse = (status, body) => ({ data: null, error: {
+    message: "Edge Function returned a non-2xx status code",
+    context: { status, json: async () => JSON.parse(body) }
+  } });
+  globalThis.PointwellAuth = { getClient: () => ({
+    functions: { invoke: async (slug, options) => { sent.push([slug, options]); return answer; } }
+  }) };
+  try {
+    const limit = "You’ve used all of today’s AI help. It’s back tomorrow.";
+    answer = refuse(429, JSON.stringify({ error: limit }));
+    for (const call of [
+      () => signals.generateRules({ goals: "run" }), () => signals.writeBrief({}), () => signals.generateCheckin({}),
+      () => signals.parseLog("ran", []), () => signals.coachChat("hi", {}), () => signals.estimateFood("AA", "image/png", ""),
+      () => signals.createChat({ turns: [] })
+    ]) deepStrictEqual(await call(), { error: { message: limit, status: 429 } });
+    deepStrictEqual(sent.map(([slug]) => slug), ["bright-api", "bright-api", "bright-api", "parse-log", "coach-chat", "food-estimate", "create-chat"]);
+    deepStrictEqual(sent[3][1], { body: { text: "ran", rules: [] } });
+    answer = refuse(502, "<html>");
+    deepStrictEqual((await signals.parseLog("ran", [])).error, { message: "Couldn't reach the AI service.", status: 502 });
+    answer = { data: null, error: { message: "Failed to send a request to the Edge Function" } };
+    assertEqual((await signals.parseLog("ran", [])).error.message, "Couldn't reach the AI service.", "offline stays plain");
+    answer = { data: { entries: [{ ruleId: "r" }], clarifications: [] }, error: null };
+    deepStrictEqual(await signals.parseLog("ran", []), { error: null, entries: [{ ruleId: "r" }], clarifications: [] });
+    answer = { data: { say: "Set up.", questions: [], build: { checkins: [{ label: "Study" }] } }, error: null };
+    assertEqual((await signals.createChat({})).data.build.checkins.length, 1, "a built community comes through");
+    answer = { data: { say: "Hm" }, error: null };
+    assertEqual((await signals.createChat({})).error.message, "The AI returned an unexpected response.", "half an answer is no answer");
+  } finally {
+    delete globalThis.PointwellAuth;
+  }
+}
+
+// The timer and tracker calls only ever say which check-in and which day; the server does the measuring.
+async function checkMeasuredCheckins() {
+  const { deepStrictEqual } = require("node:assert");
+  const sent = [];
+  globalThis.PointwellAuth = { getClient: () => ({ rpc: async (name, args) => { sent.push([name, args]); return { data: null, error: null }; } }) };
+  try {
+    await signals.startCheckinTimer("c", "r", "2026-12-29");
+    await signals.stopCheckinTimer(null);
+    await signals.stopCheckinTimer(90.4);
+    await signals.syncTrackerCheckins("2026-12-29");
+    deepStrictEqual(sent, [
+      ["start_checkin_timer", { p_community: "c", p_rule: "r", p_day: "2026-12-29" }],
+      ["stop_checkin_timer", { p_seconds: null }],
+      ["stop_checkin_timer", { p_seconds: 90 }],
+      ["sync_tracker_checkins", { p_day: "2026-12-29" }]
+    ]);
+    globalThis.PointwellAuth = { getClient: () => ({ rpc: async () => { throw new Error("offline"); } }) };
+    assertEqual((await signals.stopCheckinTimer(null)).error.message, "Couldn't reach the server.", "offline says so");
+  } finally {
+    delete globalThis.PointwellAuth;
+  }
+}
+
+checkScopedWrites().then(checkPostAudience).then(checkAiRefusals).then(checkMeasuredCheckins)
+  .then(() => console.log("Signals, scoped saves, post audiences, AI refusals, measured check-ins and behind-predicate tests passed"))
   .catch((error) => { console.error(error); process.exitCode = 1; });

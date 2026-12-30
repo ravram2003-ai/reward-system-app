@@ -4,7 +4,8 @@
 // ANTHROPIC_API_KEY (set in the dashboard: Edge Functions -> Secrets, or via the CLI).
 //
 // Uses a plain fetch to the Anthropic Messages API (no external dependency) so it
-// deploys cleanly from the Supabase dashboard editor or the CLI.
+// deploys cleanly from the Supabase dashboard editor or the CLI. ../_shared/ai-guard.ts lets
+// only signed-in people in, within a daily limit.
 //
 // Contract:
 //   POST { goals, rewards, penalties, categories, strictness, targets, adjust, kind }
@@ -14,6 +15,8 @@
 // Each rule is the SIMPLE spec the app already consumes:
 //   { label, category, unit, style: "goal"|"every"|"yesNo", goal, every, points, tier }
 //   tier: "core"|"extra"|"bonus"|"penalty"  (penalty rules use negative points)
+
+import { refuseAiCall } from "../_shared/ai-guard.ts";
 
 const MODEL = "claude-haiku-4-5"; // cheapest current model — ideal for short rule generation
 const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
@@ -91,6 +94,48 @@ HARD RULES:
 - No health, medical, diet, or weight advice of any kind. Just reflect what they did.
 - Keep it under ~240 characters. No emojis except an optional single 🔥 when a streak is mentioned. No hashtags, no markdown, no quotes.
 - Output ONLY the recap sentence(s) as plain text — nothing else.`;
+
+// Brief mode — the two lines at the top of Today and the one over its short to-do list. The app works out the facts (and has its own
+// plain wording for them); this only says them better. People arrive as {A}, {B}…, never by name.
+const BRIEF_SYSTEM_PROMPT = `You write two short lines for the home screen of Pointwell, an app where friends check in on daily habits together. They should make the reader want to go and do the next thing.
+
+You receive facts about the reader's day. Never write anybody's name.
+
+Write:
+- "you": the reader's own day, spoken to them as "you". One or two short sentences, 90 characters at most.
+  If they have done something today: sum up what they've done today and how much is left. Don't mention yesterday.
+  If they haven't: sum up yesterday in one sentence containing the word "yesterday". Don't say what to start with: "next" is for that.
+- "next": one sentence over the short list of what to do next, 80 characters at most. Say the thing worth noticing in it: a streak that continues today, something others have done already, one that moves them up in the standings, which one is the quick start. Speak only of what is still to do. The list is right below it, so don't read it out. Empty string if there is no list.
+
+HARD RULES:
+- Use ONLY the facts given. Never invent an amount, a habit, a streak or a place.
+- Something marked "so far" isn't at its goal yet: never call it done.
+- Plain, warm words, like a friend texting. No guilt, no pressure, no health, medical, diet or weight advice.
+- No emojis, hashtags, markdown or quotation marks inside the lines.
+- Output ONLY minified JSON, no prose and no code fences, exactly: {"you":"...","next":"..."}`;
+
+// Build the user turn for the brief: the app's facts → readable lines.
+function buildBriefMessage(input: Record<string, unknown>): string {
+  const b = (input.brief && typeof input.brief === "object" ? input.brief : {}) as Record<string, any>;
+  const s = (v: unknown) => String(v ?? "").trim().slice(0, 60);
+  const num = (v: unknown) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+  const list = (v: unknown) => (Array.isArray(v) ? v : []).slice(0, 5).map(s).filter(Boolean).join(", ");
+  const obj = (v: unknown) => (v && typeof v === "object" ? v : {}) as Record<string, any>;
+  const you = obj(b.you), today = obj(you.today), past = obj(you.yesterday);
+  const lines = ["The reader today:"];
+  lines.push(num(today.count) ? `- ${num(today.count)} logged: ${list(today.did)}. ${num(today.left) ? `${num(today.left)} not logged yet` : "Nothing left to log"}` : `- nothing yet, ${num(today.left)} to do`);
+  if (!num(today.count)) {
+    lines.push("The reader's yesterday:");
+    lines.push(num(past.count) ? `- ${num(past.count)} check-ins done, among them: ${list(past.did)}` : "- no check-ins");
+    if (num(past.place?.rank) >= 1) lines.push(`- came number ${num(past.place.rank)} in ${s(past.place.name)}`);
+  }
+  if (num(you.streak) > 1) lines.push(`- ${num(you.streak)} days in a row`);
+  lines.push("The reader's list of what to do next, best first:");
+  const next = (Array.isArray(b.next) ? b.next : []).slice(0, 6);
+  next.forEach((n: any) => lines.push(`- ${s(n?.what)}${s(n?.why) ? `: ${s(n.why)}` : ""}`));
+  if (!next.length) lines.push("- nothing");
+  return lines.join("\n");
+}
 
 const CHECKIN_SYSTEM_PROMPT = `You write the copy for a "Quick check-in" card in Pointwell, which asks a user about the habits they have NOT logged yet today so they can log with one tap.
 
@@ -225,6 +270,10 @@ Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (req.method !== "POST") return jsonResponse({ error: "Method not allowed." }, 405);
 
+  // Signed-in people only, within their daily limit.
+  const refusal = await refuseAiCall(req, "bright-api");
+  if (refusal) return jsonResponse({ error: refusal.error }, refusal.status);
+
   const apiKey = Deno.env.get("ANTHROPIC_API_KEY");
   if (!apiKey) {
     console.error("ANTHROPIC_API_KEY secret is not set on this Edge Function.");
@@ -236,6 +285,39 @@ Deno.serve(async (req: Request) => {
     input = (await req.json()) || {};
   } catch {
     input = {};
+  }
+
+  // Brief mode — the lines on Today, as { you, next }. It arrives as a recap
+  // with a brief in it, so an older copy of this function answers cheaply instead of building a goal.
+  if (String(input.mode ?? "") === "recap" && input.brief) {
+    try {
+      const resp = await fetch(ANTHROPIC_URL, {
+        method: "POST",
+        headers: { "x-api-key": apiKey, "anthropic-version": "2023-06-01", "content-type": "application/json" },
+        body: JSON.stringify({
+          model: MODEL,
+          max_tokens: 200,
+          system: BRIEF_SYSTEM_PROMPT,
+          messages: [{ role: "user", content: buildBriefMessage(input) }],
+        }),
+      });
+      if (!resp.ok) {
+        const detail = await resp.text().catch(() => "");
+        console.error("Anthropic brief error:", resp.status, detail.slice(0, 300));
+        return jsonResponse({ error: messageForStatus(resp.status) }, 502);
+      }
+      const data = await resp.json();
+      const text = (data?.content || []).filter((b: any) => b?.type === "text").map((b: any) => b.text).join("").trim();
+      let parsed: any = null;
+      try { parsed = JSON.parse(text.replace(/^```(?:json)?/i, "").replace(/```$/, "").trim()); } catch { parsed = null; }
+      // A line that runs long isn't cut in half; the app uses its own wording instead.
+      const line = (v: unknown) => typeof v === "string" && v.trim().length <= 130 ? v.trim() : "";
+      if (!parsed || typeof parsed !== "object") return jsonResponse({ error: "The AI returned an unexpected response." }, 502);
+      return jsonResponse({ brief: { you: line(parsed.you), next: line(parsed.next) } }, 200);
+    } catch (err: any) {
+      console.error("brief failed:", err?.message);
+      return jsonResponse({ error: "Couldn't reach the AI service. Please try again." }, 502);
+    }
   }
 
   // Recap mode — return a short prose recap of yesterday (plain text, NOT a system JSON).

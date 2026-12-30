@@ -2,6 +2,24 @@
 
 A running list of future ideas. Not yet built.
 
+## Every wearable, and screen time
+
+**Idea:** Fitbit, Whoop and Apple Watch all count toward the same community, so everyone's steps,
+sleep and workouts are comparable no matter what they wear. Screen time too, for people who allow it.
+
+**Already there:** Fitbit (Google Health) and Whoop connect in Settings and fill in matching check-ins,
+and a community's Standings can rank by one measure with the Compare chips.
+
+**What's missing:**
+- **Apple Watch, tried on a real one.** Google's Health app on iPhone can read Apple Health, so a watch should
+  reach us through the Fitbit connection we already have (Settings explains the setup). Nobody has tested it
+  with a real watch yet. A direct connection would need a small iPhone app: HealthKit isn't open to websites.
+- **Screen Time** only works inside an iPhone app, needs Apple's Family Controls entitlement, and Apple
+  limits what may leave the phone, so check that first.
+- **A small mark in Standings** for numbers a timer or tracker measured. (A check-in can already be "timer
+  only" or "watch or band only"; `community_entries.verified` holds the measured part.)
+- **Consent per community:** which measures you share with whom, off by default, enforced in RLS.
+
 ## Subcommunities (nested communities)
 
 **Idea:** Let a community contain more specialized subcommunities, so a large
@@ -97,3 +115,16 @@ adds an economy to balance, and risks a dead feature if there's no meaningful
 sink. If pursued later: scope it tiny (cosmetics only — cover frames, badges,
 themes; no purchasing; zero core-loop impact). Better near-term alternative for
 "stakes": challenge FORFEITS / bragging rights, which give the fun for free.
+
+
+## Phone alerts for what's left to do
+
+A push to your phone in the evening: "Don't forget Steps. It puts you ahead of Priya." The words exist already
+(`nextSay`, `sayWhy`, `raceSay`); what's missing is a service worker, permission asked at a good moment, a
+table of devices, and something on the server that sends them. At most one a day, off in Settings, never on a day
+nothing is due.
+
+## Certain days in "Say it, and it's built"
+
+You can pick the days for a check-in in its editor. The talk that builds a community for you (`create-chat`)
+doesn't set them yet: "gym on Monday, Wednesday and Friday" should.

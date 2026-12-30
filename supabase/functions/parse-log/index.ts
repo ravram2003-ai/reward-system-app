@@ -3,12 +3,13 @@
 // Maps a short natural-language (or voice-transcribed) log into structured entries
 // against the user's OWN loggable rules. Modeled on generate-rules for auth, the
 // ANTHROPIC_API_KEY secret, and the LLM call. The caller passes its rule catalog, so
-// this function never touches the database — like generate-rules it's a stateless LLM
-// proxy, and the Supabase platform requires the caller's session to invoke it.
+// this function never reads the user's data — like generate-rules it's a stateless LLM
+// proxy. ../_shared/ai-guard.ts lets only signed-in people in, within a daily limit.
 //
 // Contract:
 //   POST { text, rules: [{ id, label, unit, type ("number"|"yesNo"),
-//                          contextType ("personal"|"community"), contextId, contextName }] }
+//                          contextType ("personal"|"community"), contextId, contextName,
+//                          usual? (number: what this person normally logs) }] }
 //   -> 200 {
 //        entries: [{ contextType, contextId, ruleId, amount? (number) | done? (bool),
 //                    note?, confidence (0-1) }],
@@ -23,6 +24,8 @@
 // given, its context is forced from that rule (the model can't redirect a log to a
 // context it doesn't belong to), amounts are coerced by rule type, and clarification
 // options are rebuilt from the real rules (never trusted from the model).
+
+import { refuseAiCall } from "../_shared/ai-guard.ts";
 
 const MODEL = "claude-haiku-4-5"; // cheapest current model — ideal for short parsing
 const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
@@ -42,9 +45,10 @@ You receive the user's text and a JSON list of rules. Each rule has:
 - "type": "number" (a numeric amount) or "yesNo" (did it / didn't).
 - "contextType": "personal" or "community".
 - "contextId" / "contextName": which system or community the rule belongs to.
+- "usual": the amount this user normally logs (number rules only; may be missing).
 
 TASK: For each thing the user clearly did, output one entry mapped to the BEST-matching rule by label + unit.
-- "number" rule → set "amount" to the number the user said, converting words/units ("ten thousand" → 10000; "an hour" for a minutes unit → 60; "a couple miles" → 2). If the user is vague, give your best numeric guess and a LOWER confidence.
+- "number" rule → set "amount" to the number the user said, converting words/units ("ten thousand" → 10000; "an hour" for a minutes unit → 60; "a couple miles" → 2). If they clearly did it but gave no number, use the rule's "usual"; with no "usual", give your best numeric guess. Use a LOWER confidence for both.
 - "yesNo" rule → set "done": true (omit amount).
 - Echo "contextType", "contextId", "ruleId" from the matched rule.
 - "note": a short optional note only if the user added color ("felt great"). Omit otherwise.
@@ -52,7 +56,9 @@ TASK: For each thing the user clearly did, output one entry mapped to the BEST-m
 
 RULES YOU MUST FOLLOW:
 - NEVER invent a rule. Only use rule ids from the input list. If a phrase matches nothing, skip it.
-- If a phrase could match the SAME activity in MORE THAN ONE context (e.g. a "Lifting" rule exists in two different communities), DO NOT GUESS the context — instead add a "clarifications" item: { "ruleHint": the activity label, "question": a short question, plus "amount" or "done" for the value the user implied } and DO NOT emit an entry for it. (The server fills in the candidate options.)
+- If the user NAMES a context ("50 min for gym crew", "on my plan"), only use rules from that context. That settles which one they mean: emit the entry, never a clarification.
+- If the user says they did everything (or all of it) in a context, emit one entry for EVERY rule in that context except any they leave out.
+- Otherwise, if a phrase could match the SAME activity in MORE THAN ONE context (e.g. a "Lifting" rule exists in two different communities), DO NOT GUESS the context — instead add a "clarifications" item: { "ruleHint": the activity label, "question": a short question, plus "amount" or "done" for the value the user implied } and DO NOT emit an entry for it. (The server fills in the candidate options.)
 - One entry per distinct activity. Don't duplicate.
 
 OUTPUT: respond with ONLY a single minified JSON object — no prose, no markdown fences:
@@ -67,6 +73,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 interface CatalogRule {
   id: string; label: string; unit: string; type: "number" | "yesNo";
   contextType: "personal" | "community"; contextId: string; contextName: string;
+  usual?: number;
 }
 
 // Clamp + normalize the rule catalog so a huge/malformed body can't amplify cost.
@@ -78,6 +85,7 @@ function sanitizeRules(input: unknown): CatalogRule[] {
     const id = String(o.id ?? "").slice(0, 80);
     const label = String(o.label ?? "").slice(0, 120);
     if (!id || !label) continue;
+    const usual = Number(o.usual);
     out.push({
       id, label,
       unit: String(o.unit ?? "").slice(0, 40),
@@ -85,6 +93,7 @@ function sanitizeRules(input: unknown): CatalogRule[] {
       contextType: o.contextType === "community" ? "community" : "personal",
       contextId: String(o.contextId ?? "").slice(0, 80),
       contextName: String(o.contextName ?? "").slice(0, 120),
+      ...(o.type !== "yesNo" && Number.isFinite(usual) && usual > 0 ? { usual } : {}),
     });
   }
   return out;
@@ -94,7 +103,7 @@ function buildUserMessage(text: string, rules: CatalogRule[]): string {
   const clean = text.trim().slice(0, 1000);
   const compact = rules.map((r) => ({
     id: r.id, label: r.label, unit: r.unit, type: r.type,
-    contextType: r.contextType, contextId: r.contextId, contextName: r.contextName,
+    contextType: r.contextType, contextId: r.contextId, contextName: r.contextName, usual: r.usual,
   }));
   return `User said:\n${clean || "(nothing)"}\n\nRules (JSON):\n${JSON.stringify(compact)}`;
 }
@@ -139,7 +148,7 @@ function sanitizeResult(parsed: any, rules: CatalogRule[]) {
       entry.done = true;
     } else {
       const amt = Number(e?.amount);
-      entry.amount = Number.isFinite(amt) && amt > 0 ? Math.round(amt * 100) / 100 : 1;
+      entry.amount = Number.isFinite(amt) && amt > 0 ? Math.round(amt * 100) / 100 : rule.usual || 1;
     }
     const note = String(e?.note ?? "").trim().slice(0, 200);
     if (note) entry.note = note;
@@ -194,6 +203,10 @@ Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (req.method !== "POST") return jsonResponse({ error: "Method not allowed." }, 405);
 
+  // Signed-in people only, within their daily limit.
+  const refusal = await refuseAiCall(req, "parse-log");
+  if (refusal) return jsonResponse({ error: refusal.error }, refusal.status);
+
   const apiKey = Deno.env.get("ANTHROPIC_API_KEY");
   if (!apiKey) {
     console.error("ANTHROPIC_API_KEY secret is not set on this Edge Function.");
@@ -218,7 +231,7 @@ Deno.serve(async (req: Request) => {
       },
       body: JSON.stringify({
         model: MODEL,
-        max_tokens: 1200,
+        max_tokens: 4000, // "did everything" can name every rule
         system: SYSTEM_PROMPT,
         messages: [{ role: "user", content: buildUserMessage(text, rules) }],
       }),

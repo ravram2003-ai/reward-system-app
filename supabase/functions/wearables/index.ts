@@ -271,6 +271,19 @@ function pointDayKey(obj: any, depth = 8): number {
   }
   return 0;
 }
+// The user's own calendar day (YYYYMMDD) of a moment, from its UTC offset: "-14400s" (Google)
+// or "-05:00" / "Z" (Whoop). 0 when unknown.
+function localDay(iso: unknown, offset: unknown): number {
+  const t = Date.parse(String(iso ?? ""));
+  if (!Number.isFinite(t)) return 0;
+  const secs = /^(-?\d+)(?:\.\d+)?s$/.exec(String(offset ?? ""));
+  const hhmm = /^([+-])(\d\d):?(\d\d)$/.exec(String(offset ?? ""));
+  const shift = secs ? Number(secs[1]) : hhmm ? (hhmm[1] === "-" ? -1 : 1) * (Number(hhmm[2]) * 3600 + Number(hhmm[3]) * 60) : 0;
+  const d = new Date(t + shift * 1000);
+  return d.getUTCFullYear() * 10000 + (d.getUTCMonth() + 1) * 100 + d.getUTCDate();
+}
+// Typed in by hand in the tracker's own app, so not something a device measured.
+const typedIn = (p: any) => p?.dataSource?.recordingMethod === "MANUAL";
 // The numeric measurement inside a metric object, ignoring the nested timestamp `interval`:
 // steps {count:"81", interval:{…}} -> 81, activeEnergyBurned {kcal:3.9, interval:{…}} -> 3.9.
 function metricValue(point: any, key: string): number | null {
@@ -288,21 +301,28 @@ function metricValue(point: any, key: string): number | null {
 // with INVALID_ROLLUP_QUERY_DURATION). Points come back newest-first; we take the most
 // recent day present and sum every point on it. pageSize 10000 (the documented max) covers
 // a full day of per-minute points, so no pagination is needed. Steps + active calories.
-async function googleDailyTotal(dataType: string, token: string): Promise<number | null> {
+// Two devices (a watch and a phone, or an Apple Watch through the Google Health app) report the
+// same walk twice, so each device is added up on its own and the highest one counts.
+// Also stores which day the total belongs to, as `<metric>-day`.
+async function putGoogleDailyTotal(out: Record<string, number>, metric: string, dataType: string, token: string) {
   const list = await googleList(dataType, token, 10000);
-  const pts = list?.dataPoints;
-  if (!Array.isArray(pts) || !pts.length) return null;
+  const pts = (Array.isArray(list?.dataPoints) ? list.dataPoints : []).filter((p: any) => !typedIn(p));
   const key = camelKey(dataType);
   let maxDay = 0;
   for (const p of pts) { const d = pointDayKey(p); if (d > maxDay) maxDay = d; }
-  if (!maxDay) return null;
-  let sum = 0; let found = false;
+  if (!maxDay) return;
+  const byDevice: Record<string, number> = {};
   for (const p of pts) {
     if (pointDayKey(p) !== maxDay) continue;
     const v = metricValue(p, key);
-    if (v !== null) { sum += v; found = true; }
+    const from = p.dataSource || {};
+    const device = [from.platform, from.device?.displayName, from.application?.packageName].join("|");
+    if (v !== null) byDevice[device] = (byDevice[device] || 0) + v;
   }
-  return found ? sum : null;
+  const totals = Object.values(byDevice);
+  if (!totals.length) return;
+  put(out, metric, Math.max(...totals));
+  put(out, `${metric}-day`, maxDay);
 }
 // Most recent list data point that carries `key` (e.g. "sleep", "heartRate"),
 // chosen by timestamp so it's robust to ascending/descending result ordering.
@@ -320,18 +340,26 @@ async function fetchGoogleHealth(token: string): Promise<Record<string, number>>
   const out: Record<string, number> = {};
   // Steps — sum today's list points (the dailyRollUp endpoint rejects every range we send
   // with INVALID_ROLLUP_QUERY_DURATION, so we use the list endpoint like RHR does).
-  put(out, "steps", await googleDailyTotal("steps", token));
+  await putGoogleDailyTotal(out, "steps", "steps", token);
   // Active calories — same approach.
-  put(out, "active-calories", await googleDailyTotal("active-energy-burned", token));
-  // Sleep — newest session. Results come back newest-first; take the first point carrying a
-  // sleep object and read summary.minutesAsleep (int64 string), with a deep fallback.
+  await putGoogleDailyTotal(out, "active-calories", "active-energy-burned", token);
+  // Sleep — the longest session of the newest day you woke up on, so a nap never replaces the
+  // night. `sleep-day` is that day: one night counts once, on the day it belongs to.
+  // summary.minutesAsleep is an int64 string.
   // (Requires the googlehealth.sleep.readonly scope — reconnect after it was added.)
   const sleepRaw = await googleList("sleep", token, 25);
-  const sleepPts: any[] = Array.isArray(sleepRaw?.dataPoints) ? sleepRaw.dataPoints : [];
-  const sleepPt = sleepPts.find((p: any) => p?.sleep) || sleepPts[0];
-  let mins = num(sleepPt?.sleep?.summary?.minutesAsleep);
-  if (mins === null) mins = findNumberByKey(sleepPt, "minutesAsleep");
-  if (mins !== null && mins > 0) put(out, "sleep-hours", mins / 60);
+  const nights = (Array.isArray(sleepRaw?.dataPoints) ? sleepRaw.dataPoints : [])
+    .filter((p: any) => p?.sleep && !typedIn(p))
+    .map((p: any) => ({
+      mins: num(p.sleep.summary?.minutesAsleep) ?? 0,
+      day: localDay(p.sleep.interval?.endTime, p.sleep.interval?.endUtcOffset),
+    }))
+    .filter((n: any) => n.mins > 0)
+    .sort((a: any, b: any) => b.day - a.day || b.mins - a.mins);
+  if (nights.length) {
+    put(out, "sleep-hours", nights[0].mins / 60);
+    put(out, "sleep-day", nights[0].day || null);
+  }
   // Resting heart rate — newest heart-rate sample (proxy).
   const hrRaw = await googleList("heart-rate", token, 1);
   const hrPt = latestListPoint(hrRaw, "heartRate");
@@ -411,8 +439,9 @@ async function fetchWhoop(token: string): Promise<Record<string, number>> {
     put(out, "resting-heart-rate", num(rScore.resting_heart_rate));
     put(out, "hrv", num(rScore.hrv_rmssd_milli));
   }
-  const sleep = await getJson(`${WHOOP_API}/activity/sleep?limit=1`, token);
-  const sScore = sleep?.records?.[0]?.score;
+  const sleep = await getJson(`${WHOOP_API}/activity/sleep?limit=5`, token);   // newest first
+  const night = (sleep?.records || []).find((r: any) => r?.score && !r.nap);
+  const sScore = night?.score;
   if (sScore) {
     const st = sScore.stage_summary || {};
     const asleepMilli = (num(st.total_light_sleep_time_milli) ?? 0)
@@ -420,6 +449,7 @@ async function fetchWhoop(token: string): Promise<Record<string, number>> {
       + (num(st.total_rem_sleep_time_milli) ?? 0);
     if (asleepMilli > 0) put(out, "sleep-hours", asleepMilli / 3600000);
     put(out, "sleep-performance", num(sScore.sleep_performance_percentage));
+    put(out, "sleep-day", localDay(night.end, night.timezone_offset) || null);
   }
   const cycle = await getJson(`${WHOOP_API}/cycle?limit=1`, token);
   const cScore = cycle?.records?.[0]?.score;

@@ -176,6 +176,8 @@ you know what's live in production.
   exposed via `get_profile_overview`, so nobody else can read your layout). `archived` only hides a
   world from the pager — the community/system, its rules and every entry are untouched, so removing
   a tile is non-destructive and reversible. *(after #1 — needs the `profiles` table)*.
+  Since 2026-12-29 the app also keeps `noRing: [worldId]` and `checkins: { worldId: { order: [ruleId],
+  hidden: [ruleId] } }` and `picks` (your shortcuts on "+") in the same column. Nothing to run.
   **Until this runs, the layout still works but stays LOCAL** (localStorage only): the client's
   read/write degrade to null, so drag-order/size/archive won't follow you to another device.
   Applied to the live project (ref `ejoccpqbozgzixrejlhd`) on 2026-07-29 via MCP. Verified after
@@ -251,7 +253,53 @@ you know what's live in production.
   visibility change was blocked by the tool's permission layer; the gate is `can_view_post` →
   `can_view_profile`, unchanged) and the bell for a post comment (needs a second account).
 
+- [x] **34. ai-usage-limits.sql** — a daily limit per person on AI calls. Adds `ai_usage` (one row per
+  person, UTC day and function; RLS on with NO policies and no grants, so the browser can't read or
+  change it) and `use_ai_call(p_user, p_feature)` (SECURITY DEFINER, empty search_path, **service role
+  only**): counts one call and returns true, or returns false at the limit. Limits per person per day:
+  parse-log 150, coach-chat 150, food-estimate 50, bright-api 50. To change one, edit the numbers in the
+  file and run it again; no deploy needed. *(independent — run anytime; pairs with
+  `functions/_shared/ai-guard.ts`)*.
+  **Run this BEFORE deploying the four AI functions:** they refuse every call (503) when they can't count
+  it, and the app then uses its non-AI fallbacks.
+  Applied to the live project (ref `ejoccpqbozgzixrejlhd`) on 2026-12-29 via MCP. Verified live: RLS on with
+  0 policies, anon and authenticated can use neither the table nor the function, each signed-in call counts
+  once, and at the limit all four functions answer 429.
+
+- [x] **35. profile-showcase.sql** — "Working on" on a profile. Adds `profiles.showcase` (jsonb, nullable: the
+  communities and goals you chose to show; self-only like the rest of the row) and `profile_showcase(target)`
+  (SECURITY DEFINER, signed-in people only): follows `can_view_profile`, never names a private community to
+  someone who isn't in it, and shows a goal's name only if it was picked. *(depends on profile-view,
+  friends, communities)*. **Applied 2026-12-29** via MCP, after a rolled-back trial over every pair of
+  people. Not run yet → the app still works: your own list shows, other people's is empty.
+
+- [x] **36. checked-checkins.sql** — check-ins you can't just type in. Adds `community_entries.verified` (the part
+  of the amount the server measured), `checkin_timers` (one running timer per person; members of that community
+  can read it, nobody can write it directly), `start_checkin_timer` / `stop_checkin_timer` (the server keeps
+  the time; four hours a go at most), `sync_tracker_checkins` (copies your tracker's numbers from
+  `wearable_connections` into the check-ins that use them, so everyone in the community sees them) and a guard
+  trigger: no client can raise the amount of a timer or tracker-only check-in. *(depends on communities,
+  community-device-autosync, wearables)*. Deploy `wearables` again with it: it now says which day a number
+  belongs to. **Applied 2026-12-29** via MCP, after a rolled-back trial of who can read, start, stop and type
+  what (24 checks), then one real timer started, stopped and undone. Not run → the app still works, but Start
+  says it couldn't start the timer and tracker numbers in a community only show on your own screen.
+
+- [ ] **37. friend-nudges.sql** — friends can nudge each other. Adds `profiles.allow_friend_nudges` (on by default),
+  `can_nudge(target)` (a friend who allows it, or `is_member_nudgeable`; never across a block) and
+  `people_i_can_nudge()` (signed-in people only; who gets a Nudge button), and replaces the policy "signals insert
+  as self" with the same one using `can_nudge`. Still one nudge per person per day. *(depends on signals, messaging,
+  friends, communities)*. Tried on the live database on 2026-12-29 and rolled back: friend ok, second one that
+  day refused, switched off refused, not a friend refused, in someone else's name refused, anon refused.
+  Not run yet → the app still works, but nobody gets a Nudge button and the "Friends can nudge me" switch is hidden.
+
 ## Edge functions (deploy separately, not via SQL editor)
+- **AI functions are for signed-in people only.** `parse-log`, `coach-chat`, `food-estimate` and
+  `generate-rules` (`bright-api`) all call `_shared/ai-guard.ts` first: no real person behind the token →
+  401 (the public anon key is a valid JWT, so `verify_jwt` alone lets it in), over the daily limit → 429,
+  can't check → 503. Deploy each one together with that shared file. A new AI function must call it too,
+  and needs its own line in `use_ai_call` (#34).
+  **Deployed 2026-12-29** via MCP (`verify_jwt` ON): parse-log v7, coach-chat v4, food-estimate v5,
+  bright-api v13. Verified live: the anon key gets 401 from all four, a signed-in person gets real answers.
 - `supabase functions deploy generate-rules` — AI rule generation (onboarding + Build).
   Deployed slug is **`bright-api`** (NOT `generate-rules` — the slug and the folder differ).
   One function serves four additive `mode` branches: *(default)* generate · `refine` ·
@@ -262,8 +310,17 @@ you know what's live in production.
   Verified live after deploying: `checkin` → `{"copy":{"intro":"It's around your usual protein
   time.","q":{...}}}`; `recap` → a warm 1-sentence recap; and the original generate path still
   returns a full system (no regression). `verify_jwt` left ON.
-- `supabase functions deploy wearables` — Fitbit/Whoop sync.
-- `supabase functions deploy parse-log` — natural-language quick log *(if/when added)*.
+- `supabase functions deploy create-chat` — the chat that sets up a community or goal. Needs
+  `ANTHROPIC_API_KEY`, uses `_shared/ai-guard.ts` and shares the `bright-api` daily limit. Not deployed →
+  Create falls back to a ready-made starter. **Deployed v1 on 2026-12-29** via MCP (`verify_jwt` ON): the anon
+  key gets 401.
+- `supabase functions deploy wearables` — Fitbit/Whoop sync. Since #36 it also returns `<metric>-day` /
+  `sleep-day` (the day a number is for), skips naps and typed-in entries, and never adds two devices together.
+  **Deployed v19 on 2026-12-29** via MCP (`verify_jwt` ON).
+- `supabase functions deploy parse-log` — reads what you type in "+" and in Coach into check-ins.
+  **Deployed v6 on 2026-12-29** via MCP (`verify_jwt` ON). Each check-in in the request may carry
+  `usual` (what you normally log), used when you name no amount; "did everything in X" gives one entry
+  per check-in in X; a named community is the only one used. The old request shape still works.
 - Each needs its LLM/provider secret set in Supabase project settings.
 
 ## Notes

@@ -6,7 +6,7 @@
     <meta name="color-scheme" content="dark">
     <meta name="theme-color" content="#0c0f0e">
     <title>Pointwell | Daily progress</title>
-    <link rel="stylesheet" href="styles.css?v=20261223-refined4">
+    <link rel="stylesheet" href="styles.css?v=20261230-days3">
 
   </head>
   <body class="auth-locked auth-pending">
@@ -64,59 +64,54 @@
       <div class="onboarding-card" id="onboardingBody" role="dialog" aria-label="Welcome to Pointwell" aria-live="polite"></div>
     </div>
 
+    <a class="skip-link" href="#main">Skip to content</a>
     <div class="app-shell">
       <aside class="sidebar" aria-label="Workspace">
         <div class="brand-block">
           <div class="pw-brand"><i aria-hidden="true"></i><span>Pointwell</span></div>
           <div class="header-cluster">
             <button class="header-icon-btn" type="button" id="headerSearchButton" aria-label="Search">
-              <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+              <svg data-ic="search" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
             </button>
             <div class="header-notif">
               <button class="header-bell" type="button" id="notifBellButton" aria-label="Alerts" aria-haspopup="true" aria-expanded="false">
-                <svg class="bell-icon" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
+                <svg data-ic="bell" class="bell-icon" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
                 <span class="notif-bell-badge" id="notifBellBadge" hidden>0</span>
               </button>
               <div class="notif-panel" id="notifPanel" role="dialog" aria-label="Notifications" hidden></div>
             </div>
-            <button class="header-icon-btn" type="button" id="headerFriendsButton" aria-label="Friends">
-              <svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2 20v-1a6 5 0 0 1 6-5h2a6 5 0 0 1 6 5v1M16 5a3.5 3.5 0 0 1 0 6.7M18 14.5q4 1.1 4 5.5"/></svg>
-              <span class="notif-bell-badge" id="headerFriendsBadge" hidden>0</span>
-            </button>
             <button class="header-icon-btn" type="button" id="headerChatsButton" aria-label="Chats">
-              <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-8.5 8.5 8.5 8.5 0 0 1-3.8-.9L3 21l1.9-5.7A8.38 8.38 0 0 1 4 11.5 8.5 8.5 0 0 1 12.5 3 8.38 8.38 0 0 1 21 11.5z"/></svg>
+              <svg data-ic="message" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-8.5 8.5 8.5 8.5 0 0 1-3.8-.9L3 21l1.9-5.7A8.38 8.38 0 0 1 4 11.5 8.5 8.5 0 0 1 12.5 3 8.38 8.38 0 0 1 21 11.5z"/><path class="ic-dots" d="M8.5 11.6h.01M12.5 11.6h.01M16.5 11.6h.01" stroke-width="2.4"/></svg>
               <span class="notif-bell-badge" id="headerChatsBadge" hidden>0</span>
             </button>
-            <button class="pw-profile" type="button" id="headerProfileButton" aria-label="My profile">
-              <span class="avatar" id="profileAvatar" aria-hidden="true"></span>
-            </button>
+            <button class="header-icon-btn header-profile" type="button" data-view="profile-page" aria-label="Your profile"><span class="avatar" id="profileAvatar" aria-hidden="true"></span></button>
           </div>
         </div>
 
         <nav class="nav-tabs" aria-label="Primary views">
           <span class="nav-active-highlight" aria-hidden="true"></span>
           <button class="nav-tab active" type="button" data-view="dashboard" aria-label="Today">
-            <span class="tab-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 16h20M6 20h12M12 3v3M3 7l2 2M21 7l-2 2M6 16a6 6 0 0 1 12 0"/></svg></span>
+            <span class="tab-icon" aria-hidden="true"><svg data-ic="today" viewBox="0 0 24 24" width="21" height="21" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 16h20M6 20h12"/><path d="M12 3v3M3 7l2 2M21 7l-2 2M6 16a6 6 0 0 1 12 0"/></svg></span>
             <span>Today</span>
           </button>
           <button class="nav-tab" type="button" data-view="feed" aria-label="Feed">
-            <span class="tab-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5h14a2 2 0 0 1 2 2v11a1 1 0 0 1-1 1H6a3 3 0 0 1-3-3V7a2 2 0 0 1 2-2Z"/><path d="M7 9h4v4H7zM14 9h3M14 13h3M7 16h10"/></svg></span>
+            <span class="tab-icon" aria-hidden="true"><svg data-ic="news" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5h14a2 2 0 0 1 2 2v11a1 1 0 0 1-1 1H6a3 3 0 0 1-3-3V7a2 2 0 0 1 2-2Z"/><path pathLength="1" d="M7 9h4v4H7zM14 9h3M14 13h3M7 16h10"/></svg></span>
             <span>Feed</span>
           </button>
-          <button class="nav-tab nav-tab-create" type="button" id="createFab" aria-label="Log an entry">
-            <span class="nav-create-fab" aria-hidden="true"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg></span>
-            <span class="nav-create-label">Log entry</span>
+          <button class="nav-tab nav-tab-create" type="button" id="createFab" aria-label="Log or post">
+            <span class="nav-create-fab" aria-hidden="true"><svg data-ic="plus" viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg></span>
+            <span class="nav-create-label">Log or post</span>
           </button>
           <button class="nav-tab" type="button" data-view="communities" aria-label="Communities">
-            <span class="tab-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9.5"/><ellipse cx="12" cy="12" rx="4.3" ry="9.5"/><path d="M2.5 12h19"/></svg></span>
+            <span class="tab-icon" aria-hidden="true"><svg data-ic="world" viewBox="0 0 24 24" width="21" height="21" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9.5"/><ellipse cx="12" cy="12" rx="4.3" ry="9.5"/><path d="M2.5 12h19"/></svg></span>
             <span>Communities</span>
           </button>
-          <button class="nav-tab" type="button" data-view="systems" aria-label="Build">
-            <span class="tab-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m14 4 6 6M13 5l3-3 6 6-3 3-1-1-5 5-4-4 5-5ZM10 12 2.8 19.2a1.5 1.5 0 0 0 2 2L12 14M3 3l4 1 1 2-2 2-2-1ZM7 7l4 4m3 6 4 4a2.1 2.1 0 0 0 3-3l-4-4"/></svg></span>
-            <span>Build</span>
+          <button class="nav-tab" type="button" data-view="people" aria-label="Friends">
+            <span class="tab-icon" aria-hidden="true"><svg data-ic="users" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><g><circle cx="9" cy="8" r="3.5"/><path d="M2 20v-1a6 5 0 0 1 6-5h2a6 5 0 0 1 6 5v1"/></g><path d="M16 5a3.5 3.5 0 0 1 0 6.7M18 14.5q4 1.1 4 5.5"/></svg></span>
+            <span>Friends</span>
+            <span class="notif-bell-badge" id="navFriendsBadge" hidden>0</span>
           </button>
         </nav>
-        <div class="sidebar-modules" id="sidebarModules" hidden></div>
 
         <div class="sidebar-footer">
           <span id="todayLabel"></span>
@@ -126,150 +121,17 @@
         </div>
       </aside>
 
-      <main class="workspace">
+      <main class="workspace" id="main" tabindex="-1">
         <section class="view" id="dashboardView" aria-label="Today">
           <div class="view-header score-header dashboard-header">
-            <div class="feed-title-row"><h2 id="dashboardTitle">Today</h2></div>
-            <button class="header-edit-pill" type="button" id="worldsEditPill" data-worlds-edit aria-pressed="false">Arrange</button>
-            <div class="header-actions" hidden>
-              <div class="score-context-pill">
-                <select id="scoreContextSelect" aria-label="Score context"></select>
-              </div>
-              <button class="ghost-button" type="button" id="openCommunityButton" hidden>Open Community</button>
-              <button class="ghost-button" type="button" id="editSystemButton" hidden>Edit System</button>
-              <button class="primary-button" type="button" id="saveEntryButton">
-                <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
-                <span>Save day</span>
-              </button>
-            </div>
+            <div class="td-hello"><p id="todayDate"></p><h2 id="dashboardTitle">Today</h2></div>
+            <button class="today-coach" type="button" data-coach-open aria-label="Open Coach"><svg data-ic="sparkle" class="ic" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9zM19 16v4M17 18h4"/></svg>Coach<span data-coach-count></span></button>
           </div>
 
-          <!-- Bubble-tile home: one tile per world (community / personal system). -->
-          <div class="world-grid" id="worldGrid" aria-label="Your worlds"></div>
-          <div class="kbd-hint" aria-hidden="true"><span><kbd>N</kbd> new entry</span><span><kbd>⌘K</kbd> quick log</span><span><kbd>1</kbd>–<kbd>4</kbd> switch tabs</span></div>
+          <!-- One card per community and per goal (renderWorldGrid). -->
+          <div class="world-grid" id="worldGrid" aria-label="Today at a glance"></div>
+          <div class="kbd-hint" aria-hidden="true"><span><kbd>N</kbd> new entry</span><span><kbd>/</kbd> search</span><span><kbd>1</kbd>–<kbd>4</kbd> switch tabs</span></div>
 
-          <!-- Per-system detail (score hero + analytics). Hidden on the tile home; still
-               rendered for data + reused by the Add Entry view. -->
-          <div id="dashboardDetail" hidden>
-          <section class="score-hero" aria-label="Today's score">
-            <div class="score-hero-top">
-              <div class="score-ring score-hero-ring" aria-hidden="true">
-                <svg class="score-ring-svg" viewBox="0 0 44 44">
-                  <circle class="score-ring-bg" cx="22" cy="22" r="19"></circle>
-                  <circle class="score-ring-fill" id="scoreRingFill" cx="22" cy="22" r="19" pathLength="100"></circle>
-                </svg>
-                <strong class="score-ring-label" id="liveScore">0/0</strong>
-              </div>
-              <div class="score-hero-main">
-                <span class="score-hero-context" id="scoreHeroContext"></span>
-                <span class="score-hero-status" id="dailyStatusLabel">Set a goal to track progress</span>
-                <span class="score-nudge score-hero-nudge" id="scoreNudge" hidden></span>
-                <button class="secondary-button small" type="button" id="syncSampleButton">Sync sample data</button>
-              </div>
-            </div>
-            <div class="score-hero-bar" aria-hidden="true">
-              <div class="score-hero-bar-fill" id="scoreHeroBarFill"></div>
-            </div>
-          </section>
-
-          <section class="mini-leaderboard" id="miniLeaderboard" aria-label="Community standings" hidden></section>
-
-          <button class="analytics-toggle" type="button" id="analyticsToggle" aria-expanded="false" aria-controls="dashboardAnalytics">
-            <span>See full breakdown &amp; charts</span>
-            <span class="analytics-toggle-caret" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg></span>
-          </button>
-
-          <div class="dashboard-analytics" id="dashboardAnalytics" hidden>
-            <section class="tool-panel daily-insight-card" id="dailyInsightCard" aria-labelledby="dailyInsightTitle">
-              <span class="daily-insight-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l1.8 5.6H19l-4.4 3.2 1.7 5.4L12 12.9l-4.3 3.3 1.7-5.4L5 7.6h5.2z"/></svg></span>
-              <div class="daily-insight-main">
-                <span class="eyebrow" id="dailyInsightTitle">Daily Insight</span>
-                <p class="daily-insight-text" id="dailyInsightText">Log your first entry to see today's insight.</p>
-                <div class="signal-presets quick-log-chips" id="quickLogChips" aria-label="Quick log" hidden></div>
-              </div>
-            </section>
-
-          <section class="top-card-panel" id="topCardPanel" aria-labelledby="topCardTitle">
-            <div class="panel-heading">
-              <h3 id="topCardTitle">Top Card</h3>
-              <button class="ghost-button small" type="button" id="customizeTopCardButton">Customize Top Card</button>
-            </div>
-            <div class="top-card-block-grid" id="categoryProgressList"></div>
-          </section>
-
-          <section class="tool-panel visual-breakdown-panel" id="visualBreakdownPanel" aria-labelledby="ruleProgressTitle">
-            <div class="panel-heading">
-              <h3 id="ruleProgressTitle">Visual Breakdown</h3>
-              <span id="ruleCountLabel">0 rules</span>
-            </div>
-            <div class="visual-breakdown-list" id="ruleProgressList"></div>
-          </section>
-
-          <section class="tool-panel weekly-progress-panel" id="weeklyProgressPanel" aria-labelledby="weeklyProgressTitle">
-            <div class="panel-heading">
-              <div>
-                <h3 id="weeklyProgressTitle">Weekly Progress</h3>
-                <span id="weeklyChartCount">0 charts</span>
-              </div>
-              <button class="ghost-button small" type="button" id="customizeChartsButton">Customize Charts</button>
-            </div>
-            <div class="weekly-chart-grid" id="weeklyChartList"></div>
-          </section>
-
-          <div class="dashboard-side-stack entries-log-stack">
-            <section class="tool-panel entries-log-panel" aria-labelledby="breakdownTitle">
-              <div class="panel-heading">
-                <h3 id="breakdownTitle">Entries Added Today</h3>
-                <span id="todaySavedLabel">0 entries</span>
-              </div>
-              <div class="breakdown-list entries-log-list" id="scoreBreakdown"></div>
-            </section>
-          </div>
-          </div>
-          </div>
-        </section>
-
-        <section class="view" id="addEntryView" aria-labelledby="addEntryTitle">
-          <div class="view-header">
-            <div>
-              <p class="eyebrow">Daily check-in</p>
-              <h2 id="addEntryTitle">Add Entry</h2>
-            </div>
-            <div class="header-actions">
-              <select id="addEntrySystemSelect" aria-label="Choose score for entry"></select>
-              <button class="ghost-button" type="button" id="backToDashboardButton">Back to Score Today</button>
-            </div>
-          </div>
-
-          <section class="tool-panel quick-log-panel" id="quickLogCapture" aria-labelledby="quickLogTitle">
-            <div class="panel-heading">
-              <div>
-                <h3 id="quickLogTitle">Quick log <span class="quick-log-ai-tag">AI</span></h3>
-                <span>Type or say what you did — we'll map it to your rules</span>
-              </div>
-            </div>
-            <div class="quick-log-row">
-              <input type="text" id="quickLogInput" class="quick-log-input" placeholder="e.g. ran 5 miles, hit my protein, lifted with the boys" autocomplete="off" aria-label="Describe what you did">
-              <button type="button" class="mic-button" id="quickLogMic" aria-label="Speak your log" aria-pressed="false" hidden>
-                <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v1a7 7 0 0 1-14 0v-1"/><path d="M12 19v4"/></svg>
-              </button>
-              <button type="button" class="primary-button" id="quickLogSubmit">Log it</button>
-            </div>
-            <div class="quick-log-secondary">
-              <button type="button" class="ghost-button small" id="quickLogSnapButton"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg> Snap a photo</button>
-              <span class="quick-log-hint" id="quickLogHint"></span>
-            </div>
-            <input type="file" accept="image/*" id="quickLogMealInput" hidden>
-            <div class="quick-log-draft" id="quickLogDraft" hidden></div>
-          </section>
-
-          <section class="tool-panel add-entry-panel" aria-labelledby="inputsTitle">
-            <div class="panel-heading">
-              <h3 id="inputsTitle">Or choose manually</h3>
-              <span>Preview before saving</span>
-            </div>
-            <div class="input-stack" id="dailyInputList"></div>
-          </section>
         </section>
 
         <section class="view post-composer-view" id="postComposerView" aria-labelledby="postComposerTitle">
@@ -278,269 +140,13 @@
           <input type="file" accept="image/*" capture="environment" id="postComposerSnapInput" hidden>
         </section>
 
-        <section class="view" id="customizeTopCardView" aria-labelledby="customizeTopCardTitle">
-          <div class="view-header">
-            <div>
-              <p class="eyebrow">Daily check-in</p>
-              <h2 id="customizeTopCardTitle">Customize Top Card</h2>
-            </div>
-            <div class="header-actions">
-              <select id="customizeTopCardSystemSelect" aria-label="Choose reward system for top card"></select>
-              <button class="ghost-button" type="button" id="cancelTopCardButton">Back</button>
-              <button class="primary-button" type="button" id="saveTopCardButton">Save</button>
-            </div>
-          </div>
-
-          <section class="tool-panel customize-card-panel" aria-labelledby="currentBlocksTitle">
-            <div class="panel-heading">
-              <h3 id="currentBlocksTitle">Current Top Card Blocks</h3>
-              <span id="topCardBlockCount">0 blocks</span>
-            </div>
-            <div class="top-card-builder-list" id="topCardBlockList"></div>
-          </section>
-
-          <section class="tool-panel customize-card-panel" aria-labelledby="availableBlocksTitle">
-            <div class="panel-heading">
-              <h3 id="availableBlocksTitle">Available Blocks</h3>
-              <span>Points and completion only</span>
-            </div>
-            <div class="available-block-grid" id="availableTopCardBlocks"></div>
-          </section>
-        </section>
-
-        <section class="view" id="customizeChartsView" aria-labelledby="customizeChartsTitle">
-          <div class="view-header">
-            <div>
-              <p class="eyebrow">Daily check-in</p>
-              <h2 id="customizeChartsTitle">Customize Charts</h2>
-            </div>
-            <div class="header-actions">
-              <select id="customizeChartsSystemSelect" aria-label="Choose reward system for charts"></select>
-              <button class="ghost-button" type="button" id="cancelChartsButton">Back</button>
-              <button class="primary-button" type="button" id="saveChartsButton">Save</button>
-            </div>
-          </div>
-
-          <section class="tool-panel customize-card-panel" aria-labelledby="currentChartsTitle">
-            <div class="panel-heading">
-              <h3 id="currentChartsTitle">Current Chart Blocks</h3>
-              <span id="chartBlockCount">0 charts</span>
-            </div>
-            <div class="chart-builder-list" id="chartBlockList"></div>
-          </section>
-
-          <section class="tool-panel customize-card-panel" aria-labelledby="addChartTitle">
-            <div class="panel-heading">
-              <h3 id="addChartTitle">Add Chart Block</h3>
-              <span>Weekly bar charts</span>
-            </div>
-            <div class="add-chart-row">
-              <label>
-                <span>Metric</span>
-                <select id="availableChartMetricSelect"></select>
-              </label>
-              <button class="secondary-button" type="button" id="addChartBlockButton">
-                <span aria-hidden="true">+</span>
-                <span>Add Chart</span>
-              </button>
-            </div>
-          </section>
-        </section>
-
-        <section class="view" id="systemsView" aria-labelledby="systemsTitle">
-          <div class="view-header">
-            <div>
-              <p class="eyebrow">Builder</p>
-              <h2 id="systemsTitle">Build a Reward System or Community</h2>
-              <p class="view-subtitle">Choose how you want to start.</p>
-            </div>
-          </div>
-
-          <section class="build-intent-home" id="buildIntentHome" aria-label="What do you want to build?">
-            <div class="build-intent-hero">
-              <h2 class="build-intent-title">Build a goal</h2>
-              <p class="build-intent-lead">Start with a goal. Set your points, then track it solo or invite friends.</p>
-              <form class="build-intent-box" id="buildIntentForm">
-                <span class="build-intent-spark" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l1.8 5.6H19l-4.4 3.2 1.7 5.4L12 12.9l-4.3 3.3 1.7-5.4L5 7.6h5.2z"/></svg></span>
-                <input id="buildIntentInput" type="text" autocomplete="off" aria-label="Describe your goal" placeholder="Run 3 times a week">
-                <button class="primary-button build-intent-go" type="submit" id="buildIntentSubmit">Build it <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M12 5l7 7-7 7"/></svg></button>
-              </form>
-              <div class="build-intent-chips" id="buildIntentChips">
-                <button class="build-intent-chip" type="button" data-intent="Run 3 times a week">Run 3x a week</button>
-                <button class="build-intent-chip" type="button" data-intent="Study for finals">Study for finals</button>
-                <button class="build-intent-chip" type="button" data-intent="Sleep before midnight">Sleep before midnight</button>
-                <button class="build-intent-chip" type="button" data-intent="10,000 steps daily">10k steps daily</button>
-                <button class="build-intent-chip" type="button" data-intent="Gym 4 times a week">Gym 4x a week</button>
-              </div>
-              <div class="build-intent-routes" id="buildIntentLinks">
-                <button class="build-intent-route" type="button" data-intent-route="ai"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l1.8 5.6H19l-4.4 3.2 1.7 5.4L12 12.9l-4.3 3.3 1.7-5.4L5 7.6h5.2z"/></svg> AI guide</button>
-                <button class="build-intent-route" type="button" data-intent-route="search"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg> Templates</button>
-                <button class="build-intent-route" type="button" data-intent-route="scratch"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg> Manual</button>
-              </div>
-            </div>
-            <div class="build-intent-divider"></div>
-            <div class="build-intent-builds">
-              <h3 class="build-intent-builds-title">Manage goals <span class="build-intent-count" id="buildYourBuildsCount">0</span></h3>
-              <div class="system-list" id="buildYourBuildsList"></div>
-            </div>
-          </section>
-
-          <section class="build-start-panel" id="buildStartPanel" aria-label="Build options">
-            <button class="build-option-card" type="button" data-build-start="search">
-              <span class="build-option-icon" aria-hidden="true">&#8981;</span>
-              <strong>Search Public Systems</strong>
-              <span>Find public profiles, reward systems, and communities you can copy or join.</span>
-            </button>
-            <button class="build-option-card" type="button" data-build-start="ai">
-              <span class="build-option-icon" aria-hidden="true">&#10022;</span>
-              <strong>Generate with AI</strong>
-              <span>Tell the app your goals and get a suggested reward system.</span>
-            </button>
-            <button class="build-option-card" type="button" data-build-start="scratch">
-              <span class="build-option-icon" aria-hidden="true">+</span>
-              <strong>Start From Scratch</strong>
-              <span>Build your own reward system manually with custom rules.</span>
-            </button>
-          </section>
-
-          <section class="build-audience-panel" id="buildAudiencePanel" aria-label="Who is this for" hidden>
-            <div class="panel-heading">
-              <div>
-                <h3 id="buildAudienceTitle">Who's this for?</h3>
-                <span>A community is a reward system you invite people into.</span>
-              </div>
-              <button class="ghost-button small" type="button" data-build-mode="home">Back</button>
-            </div>
-            <div class="build-audience-options">
-              <button class="build-option-card" type="button" data-build-audience="personal">
-                <span class="build-option-icon" aria-hidden="true">&#9679;</span>
-                <strong>Personal system (just me)</strong>
-                <span>A reward system you track on your own.</span>
-              </button>
-              <button class="build-option-card" type="button" data-build-audience="community">
-                <span class="build-option-icon" aria-hidden="true">&#9783;</span>
-                <strong>Community (invite others)</strong>
-                <span>The same reward system, shared with people you invite.</span>
-              </button>
-            </div>
-          </section>
-
-          <section class="build-panel" id="buildSearchPanel" aria-labelledby="buildSearchTitle" hidden>
-            <div class="panel-heading">
-              <div>
-                <h3 id="buildSearchTitle">Search Public Systems</h3>
-                <span>Find profiles and public systems to copy.</span>
-              </div>
-              <button class="ghost-button small" type="button" data-build-mode="home">Back</button>
-            </div>
-            <label class="search-field">
-              <span>Search profiles or reward systems</span>
-              <input id="buildPublicSearchInput" type="search" placeholder="Search profiles or reward systems...">
-            </label>
-            <div class="build-search-results" id="buildPublicSearchResults"></div>
-          </section>
-
-          <section class="build-panel" id="buildAiPanel" aria-labelledby="buildAiTitle" hidden>
-            <div class="panel-heading">
-              <div>
-                <h3 id="buildAiTitle">Generate with AI</h3>
-                <span>Describe your goals and review a draft before saving.</span>
-              </div>
-              <button class="ghost-button small" type="button" data-build-mode="home">Back</button>
-            </div>
-            <form class="ai-generator-form" id="buildAiForm">
-              <label>
-                <span>What are your main goals?</span>
-                <textarea id="aiGoalsInput" rows="2" placeholder="Example: Lose fat while keeping muscle and sleeping better"></textarea>
-              </label>
-              <label>
-                <span>What habits do you want to reward?</span>
-                <textarea id="aiRewardHabitsInput" rows="2" placeholder="Example: Steps, lifting, protein, studying, budget check-ins"></textarea>
-              </label>
-              <label>
-                <span>What are the targets for those habits?</span>
-                <textarea id="aiTargetsInput" rows="2" placeholder="Example: 10,000 steps, 170g protein, 7.5 hours sleep, 2 hours studying"></textarea>
-              </label>
-              <button class="primary-button" type="submit">Generate Reward System</button>
-            </form>
-            <div class="ai-draft-review" id="aiDraftReview" hidden></div>
-          </section>
-
-          <section class="build-panel build-draft-editor" id="buildDraftEditor" aria-label="AI draft editor" hidden></section>
+        <section class="view" id="systemsView" aria-label="Create">
+          <div class="cr-page" id="buildHome"></div>
+          <div class="cr-page" id="buildDraftEditor" hidden></div>
 
           <div class="systems-layout">
-            <section class="system-list-wrap" aria-labelledby="savedSystemsTitle">
-              <div class="system-list-heading">
-                <h3 id="savedSystemsTitle">Your Reward Systems</h3>
-              </div>
-              <div class="system-list" id="systemList"></div>
-            </section>
-
             <section class="editor-panel" id="systemEditorPanel" aria-labelledby="editorTitle" hidden>
-              <div class="panel-heading">
-                <h3 id="editorTitle">Reward system setup</h3>
-                <div class="inline-actions">
-                  <button class="ghost-button small" type="button" id="duplicateSystemButton">Duplicate</button>
-                  <button class="danger-button small" type="button" id="deleteSystemButton">Delete</button>
-                </div>
-              </div>
-
-              <div class="setup-flow-header">
-                <div>
-                  <span class="eyebrow" id="setupStepKicker">Step 1 of 4</span>
-                  <h3 id="setupStepTitle">Basic Info</h3>
-                  <p id="setupStepIntro">Start with the name, purpose, focus area, and visibility for this reward system.</p>
-                </div>
-                <div class="setup-stepper" id="systemSetupStepper" aria-label="Reward system setup steps"></div>
-              </div>
-
-              <section class="setup-step-panel" id="setupBasicStep" data-setup-step="0" aria-labelledby="setupBasicTitle">
-                <div class="setup-step-heading">
-                  <h3 id="setupBasicTitle">Basic Info</h3>
-                  <p>Name the system and describe what it is meant to help you track.</p>
-                </div>
-              <form class="form-grid" id="systemForm">
-                <label>
-                  <span>Reward system name</span>
-                  <input id="systemTitleInput" name="title" type="text" placeholder="Example: Fitness Cut" required>
-                </label>
-                <label>
-                  <span>Category or focus area</span>
-                  <input id="systemCategoryInput" name="category" type="text" list="categoryOptions" placeholder="Example: Fitness, Nutrition, Academics" required>
-                </label>
-                <label class="wide-field">
-                  <span>Intent / purpose</span>
-                  <textarea id="systemDescriptionInput" name="description" rows="2" placeholder="Example: Track lifting, steps, sleep, and nutrition"></textarea>
-                </label>
-                <label>
-                  <span>Visibility</span>
-                  <select id="systemVisibilityInput" name="visibility">
-                    <option value="private">Private</option>
-                    <option value="public">Public</option>
-                  </select>
-                </label>
-                <div class="world-media-fields wide-field" id="systemMediaFields">
-                  <div class="world-media-field">
-                    <span class="world-media-label">Cover photo</span>
-                    <button type="button" class="world-media-thumb world-media-cover" id="systemCoverThumb" aria-label="Change cover photo">
-                      <img id="systemCoverImg" alt="" hidden>
-                      <span class="world-media-thumb-hint" aria-hidden="true"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg> Cover</span>
-                    </button>
-                  </div>
-                  <div class="world-media-field">
-                    <span class="world-media-label">App icon</span>
-                    <button type="button" class="world-media-thumb world-media-icon" id="systemIconThumb" aria-label="Change app icon">
-                      <img id="systemIconImg" alt="" hidden>
-                      <span class="world-media-thumb-hint" aria-hidden="true"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg></span>
-                    </button>
-                  </div>
-                  <div class="world-media-field world-media-field-bg">
-                    <span class="world-media-label">Tile background</span>
-                    <button type="button" class="ghost-button world-bg-open-btn" id="systemBgButton">Choose background…</button>
-                  </div>
-                </div>
-              </form>
-
+              <header class="cr-head"><button type="button" class="pf-back" id="advancedBackButton" aria-label="Back"><svg data-ic="chevron-left" class="ic" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m15 5-7 7 7 7"/></svg></button><h2 id="editorTitle">Advanced scoring</h2></header>
               <datalist id="categoryOptions">
                 <option value="Fitness"></option>
                 <option value="Running"></option>
@@ -552,24 +158,21 @@
                 <option value="Productivity"></option>
                 <option value="General wellness"></option>
               </datalist>
-              </section>
-
-              <section class="setup-step-panel" id="setupRulesStep" data-setup-step="1" aria-labelledby="setupRulesTitle">
+              <section id="setupRulesStep" aria-labelledby="setupRulesTitle">
               <div class="panel-heading rule-heading">
                 <div>
-                  <h3 id="setupRulesTitle">Scoring Rules</h3>
-                  <span id="selectedRuleCount">0 rules</span>
+                  <h3 id="setupRulesTitle">Check-ins</h3>
                 </div>
-                <button class="secondary-button small" type="button" id="addNewRuleButton">Add New Rule</button>
+                <button class="secondary-button small" type="button" id="addNewRuleButton">Add</button>
               </div>
 
               <div class="rule-list" id="ruleList"></div>
 
-              <form class="rule-form simple-rule-form" id="ruleForm" aria-label="Add scoring rule">
+              <form class="rule-form simple-rule-form" id="ruleForm" aria-label="Check-in details">
                 <div class="rule-form-status wide-field">
                   <div>
-                    <span class="eyebrow">Rule builder</span>
-                    <strong id="ruleFormTitle">Add scoring rule</strong>
+                    <span class="eyebrow">Check-in</span>
+                    <strong id="ruleFormTitle">New check-in</strong>
                   </div>
                   <button class="ghost-button small" type="button" id="cancelRuleEditButton">Cancel edit</button>
                 </div>
@@ -605,7 +208,7 @@
                 <section class="builder-step wide-field" aria-label="How do you earn points?">
                   <div class="step-label">How do you earn points?</div>
                   <label>
-                    <span>Choose the rule type</span>
+                    <span>How it scores</span>
                     <select id="ruleSimpleStyleInput">
                       <option value="goal">Give me points when I hit my goal</option>
                       <option value="every">Give me points for every amount I complete</option>
@@ -716,7 +319,7 @@
                     <span>Metric (for device sources)</span>
                     <select id="ruleSourceMetricInput"></select>
                   </label>
-                  <small class="source-help" id="ruleDataSourceHelp">Manual rules use Add Entry; device sources auto-sync (two devices → the highest value, never the sum).</small>
+                  <small class="source-help" id="ruleDataSourceHelp">Devices sync on their own. With two devices, the higher number counts, never both added up.</small>
                 </section>
 
                 <section class="rule-preview wide-field" aria-live="polite">
@@ -747,17 +350,12 @@
                 </details>
 
                 <button class="secondary-button add-rule-button wide-field" type="submit">
-                  <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
-                  <span id="ruleSubmitLabel">Add rule</span>
+                  <svg data-ic="plus" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
+                  <span id="ruleSubmitLabel">Add check-in</span>
                 </button>
               </form>
               </section>
 
-              <section class="setup-step-panel" id="setupAdvancedStep" data-setup-step="2" aria-labelledby="setupAdvancedTitle">
-                <div class="setup-step-heading">
-                  <h3 id="setupAdvancedTitle">Advanced Options</h3>
-                  <p>Create optional calculated totals like calories, workout minutes, study time, or spending.</p>
-                </div>
               <section class="calculated-total-panel" aria-labelledby="calculatedTotalsTitle">
                 <div class="panel-heading">
                   <h3 id="calculatedTotalsTitle">Calculated totals</h3>
@@ -795,327 +393,44 @@
                   </label>
                   <div class="calc-input-list" id="calcTotalInputList"></div>
                   <button class="secondary-button" type="submit">
-                    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
+                    <svg data-ic="plus" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
                     <span>Add calculated total</span>
                   </button>
                 </form>
               </section>
-              </section>
-
-              <section class="setup-step-panel" id="setupReviewStep" data-setup-step="3" aria-labelledby="setupReviewTitle">
-                <div class="setup-step-heading">
-                  <h3 id="setupReviewTitle">Review & Complete</h3>
-                  <p>Check the system before finishing. You can go back to adjust anything.</p>
-                </div>
-                <div class="setup-review" id="setupReview"></div>
-              </section>
-
-              <div class="setup-nav" aria-label="Reward system setup navigation">
-                <button class="ghost-button" type="button" id="setupBackButton">Back</button>
-                <button class="ghost-button" type="button" id="setupSkipButton">Skip for now</button>
-                <button class="primary-button" type="button" id="setupNextButton">Next: Add scoring rules</button>
-                <button class="primary-button" type="button" id="setupCompleteButton">Complete</button>
-              </div>
             </section>
           </div>
 
-          <section class="build-communities-wrap" id="buildCommunitiesWrap" aria-labelledby="buildCommunitiesTitle">
-            <div class="system-list-heading">
-              <h3 id="buildCommunitiesTitle">Your Communities</h3>
-            </div>
-            <div class="system-list" id="buildCommunityList"></div>
-          </section>
-        </section>
-
-        <section class="view" id="discoverView" aria-labelledby="discoverTitle" hidden>
-          <div class="view-header">
-            <div>
-              <p class="eyebrow">Public library</p>
-              <h2 id="discoverTitle">Copy reward systems</h2>
-            </div>
-            <select id="discoverFilter" aria-label="Filter public systems">
-              <option value="all">All categories</option>
-              <option value="Fitness">Fitness</option>
-              <option value="Academics">Academics</option>
-              <option value="Finance">Finance</option>
-              <option value="General wellness">General wellness</option>
-              <option value="Productivity">Productivity</option>
-            </select>
-          </div>
-          <div class="discover-grid" id="discoverGrid"></div>
         </section>
 
         <section class="view" id="feedView" aria-labelledby="feedTitle">
-          <div class="view-header feed-header">
-            <div class="feed-title-row">
-              <h2 id="feedTitle">Feed</h2>
-              <span class="feed-count" id="feedCount"></span>
-            </div>
-            <button type="button" id="feedNewPost" class="pw-compose-btn">New post</button>
+          <div class="view-header"><h2 id="feedTitle">Feed</h2></div>
+          <div class="fd-prompt">
+            <button type="button" id="feedNewPost"><span class="avatar" id="feedPromptAvatar" aria-hidden="true"></span>What did you get done?</button>
+            <button type="button" id="feedNewPhoto" aria-label="Post a photo"><svg data-ic="image" class="ic" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m4 18 5-5 3 3 4-4 5 5"/></svg></button>
           </div>
           <div class="segmented feed-tabs" id="feedTabs" role="tablist" aria-label="Feed source"></div>
           <section class="community-feed" id="communityFeed" aria-label="Recent activity" hidden></section>
         </section>
 
         <section class="view" id="searchView" aria-labelledby="searchTitle">
-          <div class="view-header">
-            <div>
-              <p class="eyebrow">Discover</p>
-              <h2 id="searchTitle">Search</h2>
-            </div>
-          </div>
+          <div class="view-header"><h2 id="searchTitle">Search</h2></div>
           <form class="community-search-bar" id="headerSearchForm" role="search">
             <div class="community-search-field">
-              <span class="community-search-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg></span>
-              <input id="headerSearchInput" type="search" autocomplete="off" placeholder="Search communities, people, and systems…" aria-label="Search communities, people, and reward systems">
+              <span class="community-search-icon" aria-hidden="true"><svg data-ic="search" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg></span>
+              <input id="headerSearchInput" type="search" autocomplete="off" placeholder="People, communities, check-ins" aria-label="Search people, communities and your check-ins, or paste an invite code">
             </div>
           </form>
           <div class="build-search-results" id="headerSearchResults" aria-live="polite"></div>
         </section>
 
-        <section class="view" id="communitiesView" aria-labelledby="communitiesTitle">
-          <div class="view-header">
-            <div>
-              <h2 id="communitiesTitle">Communities</h2>
-            </div>
-            <button class="ghost-button small" type="button" data-empty-cta="find-worlds">Find more</button>
-          </div>
-
-          <form class="community-search-bar" id="communitySearchForm" role="search">
-            <div class="community-search-field">
-              <span class="community-search-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg></span>
-              <input id="communitySearchInput" type="search" autocomplete="off" placeholder="Search communities by name…" aria-label="Search communities by name">
-            </div>
-          </form>
-
-          <section class="community-list" id="communityList" aria-label="Joined communities"></section>
-        </section>
-
-        <section class="view" id="createCommunityView" aria-labelledby="createCommunityTitle">
-          <div class="view-header">
-            <div>
-              <p class="eyebrow">Accountability</p>
-              <h2 id="createCommunityTitle">Create Community</h2>
-              <p class="view-subtitle">Set up a shared accountability community step by step.</p>
-            </div>
-            <div class="header-actions">
-              <button class="ghost-button" type="button" id="cancelCreateCommunityButton">Cancel</button>
-            </div>
-          </div>
-
-          <section class="build-panel" id="ccMethodLanding" aria-label="Choose how to build community rules">
-            <div class="panel-heading tight">
-              <div>
-                <span class="eyebrow">Create Community</span>
-                <strong>How do you want to build it?</strong>
-              </div>
-            </div>
-            <div class="build-start-panel">
-              <button class="build-option-card" type="button" data-cc-method="ai">
-                <span class="build-option-icon" aria-hidden="true">&#10022;</span>
-                <strong>Generate with AI</strong>
-                <span>Describe the community and let AI draft the rules. You can review and edit everything before saving.</span>
-              </button>
-              <button class="build-option-card" type="button" data-cc-method="scratch">
-                <span class="build-option-icon" aria-hidden="true">+</span>
-                <strong>Start From Scratch</strong>
-                <span>Build the community rules manually, one at a time.</span>
-              </button>
-            </div>
-          </section>
-
-          <section class="editor-panel" id="ccEditorPanel" aria-label="Create community setup">
-            <div class="setup-flow-header">
-              <div>
-                <span class="eyebrow" id="createCommunityStepKicker">Step 1 of 3</span>
-                <h3 id="createCommunityStepTitle">Basic Info</h3>
-                <p id="createCommunityStepIntro">Name the community and describe what it is about.</p>
-              </div>
-              <div class="setup-stepper" id="createCommunityStepper" aria-label="Create community steps"></div>
-            </div>
-
-            <section class="setup-step-panel" data-cc-step="0" aria-label="Basic info">
-              <div class="setup-step-heading">
-                <h3>Basic Info</h3>
-                <p>Start with the name, focus area, and visibility for this community.</p>
-              </div>
-              <form class="form-grid" id="createCommunityForm">
-                <label>
-                  <span>Community name</span>
-                  <input id="ccNameInput" type="text" placeholder="Example: Friday Gym Crew" autocomplete="off">
-                </label>
-                <label>
-                  <span>Category or focus area</span>
-                  <input id="ccCategoryInput" type="text" list="categoryOptions" placeholder="Example: Fitness, Academics, Sleep">
-                </label>
-                <label class="wide-field">
-                  <span>Description</span>
-                  <textarea id="ccDescriptionInput" rows="2" placeholder="Example: Daily lifting, steps, and gym accountability."></textarea>
-                </label>
-                <label>
-                  <span>Visibility</span>
-                  <select id="ccVisibilityInput">
-                    <option value="public">Public — anyone can find &amp; join</option>
-                    <option value="request_to_join">Request to join — found by name, you approve</option>
-                    <option value="private">Private — invite code only</option>
-                  </select>
-                </label>
-              </form>
-            </section>
-
-            <section class="setup-step-panel" data-cc-step="1" aria-label="Community rules" hidden>
-              <section class="builder-step wide-field" id="ccAiPanel" aria-label="Generate rules with AI" hidden>
-                <div class="panel-heading tight">
-                  <div>
-                    <span class="eyebrow">AI rule builder</span>
-                    <strong>Generate Rules with AI</strong>
-                  </div>
-                  <button class="ghost-button small" type="button" data-cc-method="">Back to options</button>
-                </div>
-                <div class="cc-ai-form">
-                  <label>
-                    <span>What is this community for?</span>
-                    <textarea id="ccAiGoalsInput" rows="2" placeholder="Example: Stay accountable on lifting and steps together"></textarea>
-                  </label>
-                  <label>
-                    <span>What should members be rewarded for?</span>
-                    <textarea id="ccAiRewardInput" rows="2" placeholder="Example: Workouts, steps, protein, studying"></textarea>
-                  </label>
-                  <label>
-                    <span>What should be penalized? (optional)</span>
-                    <textarea id="ccAiPenalizeInput" rows="2" placeholder="Example: Missing workouts, sleeping under 7 hours"></textarea>
-                  </label>
-                  <label>
-                    <span>How strict should it be?</span>
-                    <select id="ccAiStrictnessInput">
-                      <option value="balanced">Balanced</option>
-                      <option value="easy">Easy</option>
-                      <option value="intense">Intense</option>
-                    </select>
-                  </label>
-                  <label>
-                    <span>Any specific targets? (optional)</span>
-                    <textarea id="ccAiTargetsInput" rows="2" placeholder="Example: 10,000 steps, 3 workouts/week, 2 hours studying"></textarea>
-                  </label>
-                  <button class="primary-button" type="button" id="ccAiGenerateButton">Generate Rules</button>
-                </div>
-              </section>
-
-              <div id="ccRulesPanel" hidden>
-              <div class="panel-heading rule-heading">
-                <div>
-                  <h3>Community Rules</h3>
-                  <span id="communityDraftRuleCount">0 rules</span>
-                </div>
-                <div class="inline-actions">
-                  <button class="ghost-button small" type="button" id="ccRegenerateButton" hidden>Regenerate with AI</button>
-                  <button class="ghost-button small" type="button" data-cc-method="">Back to options</button>
-                </div>
-              </div>
-
-              <div class="rule-list" id="communityDraftRuleList"></div>
-
-              <form class="rule-form simple-rule-form" id="communityDraftRuleForm" aria-label="Add community rule">
-                <div class="rule-form-status wide-field">
-                  <div>
-                    <span class="eyebrow">Rule builder</span>
-                    <strong id="ccRuleFormTitle">Add community rule</strong>
-                  </div>
-                  <button class="ghost-button small" type="button" id="cancelCcRuleEditButton" hidden>Cancel edit</button>
-                </div>
-
-                <section class="builder-step wide-field" aria-label="What are you tracking?">
-                  <div class="step-label">What are you tracking?</div>
-                  <div class="form-grid compact-grid">
-                    <label>
-                      <span>What do you want to track?</span>
-                      <input id="ccRuleLabelInput" type="text" placeholder="Example: Gym session, Steps, Lifting, Sleep">
-                    </label>
-                    <label id="ccRuleUnitField">
-                      <span>Unit</span>
-                      <input id="ccRuleUnitInput" type="text" placeholder="Example: steps, minutes, hours">
-                    </label>
-                  </div>
-                </section>
-
-                <section class="builder-step wide-field" aria-label="How do you earn points?">
-                  <div class="step-label">How do you earn points?</div>
-                  <label>
-                    <span>Rule type</span>
-                    <select id="ccRuleTypeInput">
-                      <option value="yesNo">Yes/No — did it today</option>
-                      <option value="every">Points for every amount</option>
-                      <option value="goal">Points when I hit a goal</option>
-                      <option value="penalty">Penalty if below a minimum</option>
-                    </select>
-                  </label>
-                  <div class="form-grid compact-grid">
-                    <label id="ccRuleGoalField">
-                      <span id="ccRuleGoalLabel">Daily goal</span>
-                      <input id="ccRuleGoalInput" type="number" step="1" placeholder="Example: 10000">
-                    </label>
-                    <label id="ccRuleEveryAmountField">
-                      <span>Give points every</span>
-                      <input id="ccRuleEveryAmountInput" type="number" step="1" placeholder="Example: 5000">
-                    </label>
-                    <label>
-                      <span id="ccRulePointsLabel">Points</span>
-                      <input id="ccRulePointsInput" type="number" step="0.25" placeholder="Example: 2">
-                    </label>
-                  </div>
-                </section>
-
-                <section class="builder-step wide-field" aria-label="Data source">
-                  <div class="step-label">Pull from — tick any combination</div>
-                  <div id="ccRuleSourceChecks" class="rule-source-checks"></div>
-                  <label class="rule-metric-field">
-                    <span>Metric (for device sources)</span>
-                    <select id="ccRuleSourceMetricInput"></select>
-                  </label>
-                </section>
-
-                <button class="secondary-button add-rule-button wide-field" type="submit">
-                  <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
-                  <span id="ccRuleSubmitLabel">Add rule</span>
-                </button>
-              </form>
-
-              <div class="cc-rule-collapsed wide-field" id="ccRuleCollapsed" hidden>
-                <div class="cc-rule-added-banner" id="ccRuleAddedBanner" hidden>
-                  <span class="cc-rule-added-check" aria-hidden="true">✓</span>
-                  <span id="ccRuleAddedText">Rule added — nice work!</span>
-                </div>
-                <button class="primary-button add-another-rule-button wide-field" type="button" id="ccAddAnotherRuleButton">
-                  <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>
-                  <span>Add another rule</span>
-                </button>
-                <p class="cc-rule-done-hint">All set? Tap <strong>Next: Review</strong> below to finish.</p>
-              </div>
-              </div>
-            </section>
-
-            <section class="setup-step-panel" data-cc-step="2" aria-label="Review" hidden>
-              <div class="setup-step-heading">
-                <h3>Review &amp; Complete</h3>
-                <p>Check the community before creating it. You can go back to adjust anything.</p>
-              </div>
-              <div class="setup-review" id="createCommunityReview"></div>
-            </section>
-
-            <div class="setup-nav" aria-label="Create community navigation">
-              <button class="ghost-button" type="button" id="createCommunityBackButton">Back</button>
-              <button class="primary-button" type="button" id="createCommunityNextButton">Next: Add Rules</button>
-              <button class="primary-button" type="button" id="createCommunityCompleteButton">Complete</button>
-            </div>
-          </section>
-        </section>
 
         <section class="view world-detail-view" id="communityDetailView" aria-labelledby="worldName">
           <!-- Cover banner (cover_url or default gradient). Back overlaid; owner cover controls. -->
           <div class="world-banner" id="worldBanner">
             <img class="world-banner-img" id="worldBannerImg" alt="" hidden>
-            <button class="world-banner-pill world-banner-back" type="button" id="backToCommunitiesButton" aria-label="Back"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg> Back</button>
-            <button class="world-banner-pill world-cover-edit" type="button" id="worldCoverEdit" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg> Cover</button>
+            <button class="world-banner-pill world-banner-back" type="button" id="backToCommunitiesButton" aria-label="Back"><svg data-ic="chevron-left" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg> Back</button>
+            <button class="world-banner-pill world-cover-edit" type="button" id="worldCoverEdit" hidden><svg data-ic="edit" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg> Cover</button>
           </div>
 
           <div class="world-detail-body">
@@ -1123,35 +438,27 @@
               <div class="world-icon" id="worldIcon">
                 <img class="world-icon-img" id="worldIconImg" alt="" hidden>
                 <span class="world-icon-fallback" id="worldIconFallback" aria-hidden="true">W</span>
-                <button class="world-icon-edit" type="button" id="worldIconEdit" aria-label="Change app icon" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg></button>
+                <button class="world-icon-edit" type="button" id="worldIconEdit" aria-label="Change picture" hidden><svg data-ic="camera" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg></button>
               </div>
               <div class="world-head-main">
-                <strong class="world-name" id="worldName">World</strong>
+                <strong class="world-name" id="worldName">Community</strong>
                 <p class="world-subtitle" id="worldSubtitle"></p>
               </div>
-              <button class="world-edit-btn" type="button" id="worldEditButton" hidden>Rules</button>
             </div>
 
-            <div class="world-actions" id="worldActions">
-              <button class="world-action primary" type="button" id="worldNewPost">Post</button>
-              <button class="world-action" type="button" id="inviteButton">Invite</button>
-              <button class="world-action" type="button" id="communitySettingsButton">Rules &amp; settings</button>
+            <div class="world-actions">
+              <button class="world-action primary" type="button" id="inviteButton">Invite people</button>
+              <button class="world-action" type="button" id="communitySettingsButton">Settings</button>
               <button class="world-action" type="button" id="communityAboutButton">About</button>
-            </div>
-            <div class="invite-options world-invite-options" id="inviteOptions" hidden>
-              <button class="ghost-button small" type="button" id="copyInviteLinkButton">Copy Link</button>
-              <button class="ghost-button small" type="button" id="copyInviteCodeButton">Copy Code</button>
-              <button class="ghost-button small" type="button" id="sendInviteTextButton">Send Text</button>
-              <button class="ghost-button small" type="button" id="sendInviteEmailButton">Send Email</button>
+              <button class="world-action" type="button" id="worldEditButton" hidden>Edit check-ins</button>
             </div>
 
             <div class="world-chips" id="worldChips"></div>
 
-            <!-- Smart quick check-in: asks about the rules you haven't logged yet (one tap to log).
-                 Above the hub tabs so it shows on every tab; hidden once the world is fully logged. -->
-            <div class="quick-checkin" id="quickCheckinCard" hidden></div>
+            <div id="worldCheckins" hidden></div>
 
             <!-- Community hub: segmented tab switcher (Standings · Activity · Compete · Members; About via the header). Community-only; hidden for personal worlds. -->
+            <div class="wd-top"></div>
             <div class="segmented community-hub-tabs" id="communityHubTabs" role="tablist" aria-label="Community sections" hidden></div>
             <div class="community-lock-line" id="communityLockLine" hidden></div>
 
@@ -1161,21 +468,14 @@
             <input type="file" accept="image/*" id="shareSheetPhoto" hidden>
 
             <section class="world-section community-leaderboard-panel" id="communityLeaderboardPanel" hidden aria-label="Leaderboard">
-              <div class="world-section-head"><span class="world-section-title">Leaderboard</span></div>
-              <div class="segmented world-period-tabs" id="communityPeriodTabs" role="tablist" aria-label="Leaderboard period"></div>
+              <div id="communityPeriodTabs"></div>
               <div class="leaderboard world-leaderboard" id="leaderboardList"></div>
               <button class="world-lb-expand" type="button" id="leaderboardExpand" hidden></button>
             </section>
 
-            <!-- LEADERBOARD tab (community-only): your rules with progress + one-tap Done/+Log. -->
-            <section class="world-section community-yourday-panel" id="communityYourDayPanel" hidden aria-label="Your day">
-              <div class="world-section-head"><span class="world-section-title">Your day</span></div>
-              <div class="world-rules" id="communityYourDay"></div>
-            </section>
-
-            <section class="world-section" id="personalRulesPanel" hidden aria-label="Today's rules">
-              <div class="world-section-head"><span class="world-section-title">Today's rules</span></div>
-              <div class="world-rules" id="personalRules"></div>
+            <section class="world-section world-trends" id="worldTrendsPanel" hidden aria-label="Trends">
+              <div class="td-cap"><h3>Trends</h3></div>
+              <div id="communityAnalytics"></div>
             </section>
 
             <section class="world-section" id="worldPostsPanel" aria-label="Activity">
@@ -1183,12 +483,6 @@
               <div class="world-posts" id="worldPosts"></div>
             </section>
 
-            <section class="world-section world-trends" id="worldTrendsPanel" hidden>
-              <button class="world-trends-toggle" type="button" id="worldTrendsToggle" aria-expanded="false">See trends &amp; breakdown<span class="world-trends-caret" aria-hidden="true">▾</span></button>
-              <div class="world-trends-body" id="worldTrendsBody" hidden>
-                <div class="community-analytics" id="communityAnalytics"></div>
-              </div>
-            </section>
 
             <!-- COMPETE tab (community-only): the contest hub (1v1 · tournaments · teams) over a
                  collapsible member roster (challenging people needs the roster). -->
@@ -1207,115 +501,6 @@
           <input type="file" accept="image/*" id="worldIconInput" hidden>
         </section>
 
-        <section class="view" id="communitySettingsView" aria-labelledby="communitySettingsTitle">
-          <div class="view-header">
-            <div>
-              <p class="eyebrow">Community Rules</p>
-              <h2 id="communitySettingsTitle">Community Rules</h2>
-              <p class="view-subtitle" id="communitySettingsMode">View Rules</p>
-            </div>
-            <div class="header-actions">
-              <button class="ghost-button" type="button" id="backFromCommunitySettingsButton">Back</button>
-              <button class="primary-button" type="button" id="saveCommunitySettingsButton">Save Changes</button>
-            </div>
-          </div>
-
-          <section class="community-settings-panel" aria-label="Community settings">
-            <div class="community-settings-form">
-              <label>
-                <span>Community name</span>
-                <input id="communityNameInput" type="text">
-              </label>
-              <label>
-                <span>Description</span>
-                <input id="communityDescriptionInput" type="text">
-              </label>
-              <label>
-                <span>Status</span>
-                <select id="communityVisibilityInput">
-                  <option value="public">Public — anyone can find &amp; join</option>
-                  <option value="request_to_join">Request to join — found by name, you approve</option>
-                  <option value="private">Private — invite code only</option>
-                </select>
-              </label>
-              <div class="world-media-fields" id="communityMediaFields">
-                <div class="world-media-field">
-                  <span class="world-media-label">Cover photo</span>
-                  <button type="button" class="world-media-thumb world-media-cover" id="communityCoverThumb" aria-label="Change cover photo">
-                    <img id="communityCoverImg" alt="" hidden>
-                    <span class="world-media-thumb-hint" aria-hidden="true"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg> Cover</span>
-                  </button>
-                </div>
-                <div class="world-media-field">
-                  <span class="world-media-label">App icon</span>
-                  <button type="button" class="world-media-thumb world-media-icon" id="communityIconThumb" aria-label="Change app icon">
-                    <img id="communityIconImg" alt="" hidden>
-                    <span class="world-media-thumb-hint" aria-hidden="true"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg></span>
-                  </button>
-                </div>
-                <div class="world-media-field world-media-field-bg">
-                  <span class="world-media-label">Tile background</span>
-                  <button type="button" class="ghost-button world-bg-open-btn" id="communityBgButton">Choose background…</button>
-                </div>
-              </div>
-            </div>
-
-            <section aria-labelledby="communityRulesTitle">
-              <div class="panel-heading tight">
-                <div>
-                  <h3 id="communityRulesTitle">Community Rules</h3>
-                  <span id="communityRulesHint">Edit Rules</span>
-                </div>
-                <button class="secondary-button small" type="button" id="addCommunityRuleButton">Add Rule</button>
-              </div>
-              <div class="community-settings-rules" id="communityRules"></div>
-            </section>
-
-            <section class="community-analytics-settings" id="communityAnalyticsSettings" aria-labelledby="communityAnalyticsSettingsTitle">
-              <div class="panel-heading tight">
-                <div>
-                  <h3 id="communityAnalyticsSettingsTitle">Dashboard modules</h3>
-                  <span id="communityAnalyticsSettingsHint">Choose what the community sees</span>
-                </div>
-              </div>
-              <div class="community-analytics-toggles">
-                <label class="toggle-label"><input type="checkbox" id="ccModuleLeaderboard"><span>Leaderboard</span></label>
-                <label class="toggle-label"><input type="checkbox" id="ccModuleGroupTrends"><span>Group trends</span></label>
-                <label class="toggle-label"><input type="checkbox" id="ccModuleIndividualTrends"><span>Individual trends</span></label>
-                <label class="toggle-label"><input type="checkbox" id="ccModuleUnderperforming"><span>Underperforming section</span></label>
-              </div>
-              <div class="community-autosync-setting">
-                <label class="toggle-label community-autosync-toggle">
-                  <input type="checkbox" id="ccAllowDeviceAutosync">
-                  <span class="community-autosync-title">⌚ Auto-count connected devices</span>
-                </label>
-                <p class="community-autosync-help">When on, members with a connected device (Fitbit/Whoop) have their daily totals — like Steps — count toward the leaderboard automatically on login. No manual logging.</p>
-              </div>
-              <div class="community-settings-form">
-                <label>
-                  <span>Default leaderboard period</span>
-                  <select id="ccDefaultPeriodInput">
-                    <option value="daily">Daily</option>
-                    <option value="weekly">Weekly</option>
-                    <option value="monthly">Monthly</option>
-                    <option value="all">All-time</option>
-                  </select>
-                </label>
-                <label>
-                  <span>Scoring metric</span>
-                  <select id="ccMetricInput">
-                    <option value="points">Total points</option>
-                    <option value="completion">Goal completion %</option>
-                  </select>
-                </label>
-              </div>
-            </section>
-
-            <button class="ghost-button small" type="button" id="copyCommunitySystemButton">Copy to mine</button>
-
-            <section class="community-danger-zone" id="communityDangerZone" aria-label="Leave community" hidden></section>
-          </section>
-        </section>
 
         <section class="view" id="communityMemberActivityView" aria-labelledby="memberActivityTitle">
           <div class="view-header">
@@ -1339,77 +524,36 @@
               </div>
               <div class="input-stack" id="communityInputList"></div>
               <button class="primary-button" type="button" id="saveCommunityEntryButton">
-                <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
+                <svg data-ic="check" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
                 <span>Save community day</span>
               </button>
             </section>
           </section>
         </section>
 
-        <section class="view" id="findCommunitiesView" aria-labelledby="findCommunitiesTitle">
+        <section class="view" id="communitiesView" aria-labelledby="communitiesTitle">
           <div class="view-header">
-            <div>
-              <p class="eyebrow">Explore</p>
-              <h2 id="findCommunitiesTitle">Find Communities</h2>
-            </div>
-            <button class="ghost-button" type="button" id="backFromFindCommunitiesButton">Back</button>
+            <button type="button" class="pf-back" id="communitiesBack" data-cm-compete aria-label="Back" hidden><svg data-ic="chevron-left" class="ic" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg></button>
+            <h2 id="communitiesTitle">Communities</h2>
+            <button type="button" class="cm-swords" id="communitiesCompete" data-cm-compete aria-label="Compete"><svg data-ic="swords" class="ic" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><g><path d="M14.5 17.5 3 6V3h3l11.5 11.5M13 19l6-6M16 16l4 4M19 21l2-2"/></g><g><path d="M14.5 6.5 18 3h3v3l-3.5 3.5M5 14l4 4M7 17l-3 3M3 19l2 2"/></g></svg><b></b></button>
+            <button type="button" class="td-edit is-icon" id="communitiesEdit" data-cm-edit aria-label="Edit" hidden></button>
+            <button type="button" class="td-edit is-main" id="communitiesNew" data-world-add="community"><svg data-ic="plus" class="ic" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>New</button>
           </div>
-
-          <section class="tool-panel find-communities-panel">
-            <label class="search-field">
-              <span>Search communities</span>
-              <input id="findCommunitySearchInput" type="search" placeholder="Search communities or enter invite code...">
-            </label>
-            <div class="find-community-results" id="findCommunityResults"></div>
-          </section>
+          <div id="communityGrid"></div>
         </section>
 
         <section class="view" id="peopleView" aria-labelledby="peopleTitle">
-          <div class="view-header feed-header">
-            <div class="feed-title-row"><h2 id="peopleTitle">Friends</h2></div>
-            <button type="button" class="ghost-button small" id="manageFriends">Manage friends</button>
+          <div class="view-header">
+            <h2 id="peopleTitle">Friends</h2>
+            <button type="button" class="today-coach" id="inviteFriendButton"><svg data-ic="user-plus" class="ic" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2 20v-1a6 5 0 0 1 6-5h2a6 5 0 0 1 6 5v1M19 7v6M16 10h6"/></svg>Invite</button>
           </div>
+          <label class="community-search-field pp-search">
+            <span class="community-search-icon" aria-hidden="true"><svg data-ic="search" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg></span>
+            <input id="friendSearchInput" type="search" autocomplete="off" placeholder="Find people by name or @username" aria-label="Find people by name or username">
+          </label>
+          <div class="fr-results" id="friendSearchResults" aria-live="polite" hidden></div>
+          <div id="friendRequests"></div>
           <div class="people-list" id="peopleList"></div>
-        </section>
-
-        <section class="view" id="friendsView" aria-labelledby="friendsTitle">
-          <div class="view-header">
-            <div>
-              <p class="eyebrow">People</p>
-              <h2 id="friendsTitle">Friends</h2>
-              <p class="view-subtitle">Your friends and what they logged today.</p>
-            </div>
-            <button class="ghost-button" type="button" id="backFromFriendsButton">Back</button>
-          </div>
-
-          <div class="friends-toolbar">
-            <button class="secondary-button small" type="button" id="friendsAddButton">
-              <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg><span>Add friend</span>
-              <span class="toolbar-badge" id="friendsAddBadge" hidden>0</span>
-            </button>
-          </div>
-
-          <section class="tool-panel friends-panel">
-            <div class="friends-list" id="friendsList"></div>
-          </section>
-        </section>
-
-        <section class="view" id="friendActivityView" aria-labelledby="friendActivityTitle">
-          <div class="view-header">
-            <div class="friend-activity-identity">
-              <span class="member-avatar friend-activity-avatar" id="friendActivityAvatar" aria-hidden="true"></span>
-              <div>
-                <p class="eyebrow">Today</p>
-                <h2 id="friendActivityTitle">Friend</h2>
-                <p class="view-subtitle" id="friendActivitySubtitle"></p>
-              </div>
-            </div>
-            <button class="ghost-button" type="button" id="backFromFriendActivityButton">Back</button>
-          </div>
-
-          <section class="tool-panel friend-activity-panel">
-            <div class="friend-activity-body" id="friendActivityBody"></div>
-          </section>
         </section>
 
         <section class="view" id="profilePageView" aria-label="Profile">
@@ -1418,37 +562,22 @@
 
         <section class="view" id="chatsView" aria-labelledby="chatsTitle">
           <div class="view-header">
-            <div>
-              <h2 id="chatsTitle">Chats</h2>
-            </div>
+            <h2 id="chatsTitle">Chats</h2>
             <button class="ghost-button small" type="button" id="chatsMarkAllButton" hidden>Mark all read</button>
           </div>
 
           <div class="chats-toolbar">
             <button class="secondary-button small" type="button" id="chatsNewMessageButton">
-              <span aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17V7a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H9l-5 3zM8 9h8M8 13h5"/></svg></span><span>New message</span>
-            </button>
-            <button class="secondary-button small" type="button" id="chatsAddFriendButton">
-              <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg><span>Add friend</span>
-              <span class="toolbar-badge" id="chatsFriendReqBadge" hidden>0</span>
+              <span aria-hidden="true"><svg data-ic="message" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17V7a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H9l-5 3zM8 9h8M8 13h5"/></svg></span><span>New message</span>
             </button>
           </div>
 
           <div class="chats-panel" id="chatsNewMessagePanel" hidden>
             <label class="chats-panel-search">
               <span class="sr-only">Search people you can message</span>
-              <input id="chatsNewMessageInput" type="search" placeholder="Search people you can message…" autocomplete="off">
+              <input id="chatsNewMessageInput" type="search" placeholder="Who to?" autocomplete="off">
             </label>
             <div class="chats-panel-results" id="chatsNewMessageResults"></div>
-          </div>
-
-          <div class="chats-panel" id="chatsAddFriendPanel" hidden>
-            <label class="chats-panel-search">
-              <span class="sr-only">Search people to add as friends</span>
-              <input id="chatsAddFriendInput" type="search" placeholder="Search people by name or handle…" autocomplete="off">
-            </label>
-            <div class="chats-panel-results" id="chatsAddFriendResults"></div>
-            <div class="chats-friend-requests" id="chatsFriendRequests"></div>
           </div>
 
           <div class="chats-requests" id="chatsRequests" hidden></div>
@@ -1457,9 +586,9 @@
           <div class="chats-layout" id="chatsLayout">
             <div class="chats-list" id="chatsList" aria-label="Conversations"></div>
             <div class="chats-thread" id="chatsThread">
-              <button class="ghost-button small chats-back-button" type="button" id="chatsBackButton">← All chats</button>
+              <button class="pf-back chats-back-button" type="button" id="chatsBackButton" aria-label="All chats"><svg data-ic="chevron-left" class="ic" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m15 5-7 7 7 7"/></svg></button>
               <div id="chatsThreadMount">
-                <p class="chats-placeholder">Select a conversation to open it.</p>
+                <p class="chats-placeholder">Pick a chat to read it here.</p>
               </div>
             </div>
           </div>
@@ -1468,22 +597,16 @@
 
         <section class="view" id="profileView" aria-labelledby="profileTitle">
           <div class="view-header">
-            <div>
-              <button class="ghost-button small profile-edit-back" type="button" id="backFromProfileEditButton">← Back</button>
-              <p class="eyebrow">Identity</p>
-              <h2 id="profileTitle">Profile and privacy</h2>
-            </div>
-            <button class="primary-button" type="button" id="saveProfileButton">
-              <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
-              <span>Save profile</span>
-            </button>
+            <button class="pf-back" type="button" id="backFromProfileEditButton" aria-label="Back"><svg data-ic="chevron-left" class="ic" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m15 5-7 7 7 7"/></svg></button>
+            <h2 id="profileTitle">Edit profile</h2>
+            <button class="primary-button pf-when-edit" type="button" id="saveProfileButton">Save</button>
           </div>
 
-          <section class="profile-editor" aria-label="Profile editor">
-            <div class="profile-avatar-attach">
+          <section class="profile-editor" aria-labelledby="profileTitle">
+            <div class="profile-avatar-attach pf-when-edit">
               <div class="large-avatar" id="largeAvatar" aria-hidden="true">AR</div>
               <button class="profile-avatar-edit" type="button" id="profileAvatarEditButton" aria-haspopup="true" aria-expanded="false" aria-label="Change profile picture">
-                <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+                <svg data-ic="camera" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
               </button>
               <div class="profile-avatar-menu" id="profileAvatarMenu" role="menu" hidden>
                 <button type="button" role="menuitem" data-avatar-pick="camera">Take photo</button>
@@ -1494,110 +617,96 @@
               <input type="file" accept="image/*" id="profileAvatarLibraryInput" hidden>
             </div>
             <form class="profile-form" id="profileForm">
-              <label>
-                <span>Display name</span>
+              <label class="pf-when-edit">
+                <span>Name</span>
                 <input id="profileNameInput" type="text" required>
               </label>
-              <label>
-                <span>Handle</span>
+              <label class="pf-when-edit">
+                <span>Username</span>
                 <input id="profileHandleInput" type="text" required>
               </label>
-              <label class="wide-field profile-bio-field">
+              <label class="wide-field profile-bio-field pf-when-edit">
                 <span class="profile-bio-titlerow">Bio<span class="profile-bio-counter" id="profileBioCounter">0 / 150</span></span>
                 <textarea id="profileBioInput" rows="3" maxlength="150" placeholder="A short line about you (optional)"></textarea>
-                <span class="profile-bio-help">A short line about you — shows on your profile.</span>
               </label>
-              <label class="wide-field profile-cover-field">
+              <label class="wide-field profile-cover-field pf-when-edit">
                 <span>Cover photo</span>
                 <button type="button" class="profile-cover-thumb is-empty" id="profileCoverThumb" aria-label="Change cover photo">
                   <span class="profile-cover-scrim" aria-hidden="true"></span>
-                  <span class="profile-cover-btn"><span id="profileCoverBtnLabel"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg> Add cover photo</span></span>
+                  <span class="profile-cover-btn"><span id="profileCoverBtnLabel"><svg data-ic="camera" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg> Add cover photo</span></span>
                 </button>
-                <span class="profile-bio-help">Shows as the banner at the top of your profile.</span>
                 <input type="file" accept="image/*" id="profileCoverLibraryInput" hidden>
               </label>
-              <label>
-                <span>Profile visibility</span>
-                <select id="profilePrivacyInput">
-                  <option value="public">Public</option>
-                  <option value="private">Private</option>
-                </select>
+              <fieldset class="pf-showcase pf-when-edit">
+                <legend>Working on</legend>
+                <p class="pf-note">Pick what people see on your profile.</p>
+                <div id="profileShowcase"></div>
+              </fieldset>
+              <label class="pf-switch pf-when-settings">
+                <span><strong>Private profile</strong><small>People ask before they can follow you or see your posts</small></span>
+                <input id="profilePrivacyInput" type="checkbox" role="switch">
               </label>
-              <label class="toggle-label motivation-opt-in">
-                <input id="allowMotivationInput" type="checkbox">
-                <span>Let community members cheer me on when I'm behind</span>
+              <label class="pf-switch pf-when-settings" hidden>
+                <span><strong>Friends can nudge me</strong><small>At most once a day each, on days you haven’t checked in</small></span>
+                <input id="friendNudgesInput" type="checkbox" role="switch">
               </label>
-              <label class="toggle-label motivation-opt-in">
-                <input id="allowAutoSyncInput" type="checkbox" checked>
-                <span>Auto-count my connected-device data (Fitbit/Whoop) on login</span>
+              <label class="pf-switch pf-when-settings">
+                <span><strong>Community members can nudge me</strong><small>People who aren’t your friends, only when you’re behind</small></span>
+                <input id="allowMotivationInput" type="checkbox" role="switch">
+              </label>
+              <label class="pf-switch pf-when-settings">
+                <span><strong>Count my device data</strong><small>Your watch or band checks you in when you open the app</small></span>
+                <input id="allowAutoSyncInput" type="checkbox" role="switch" checked>
               </label>
             </form>
-          <div class="profile-savebar" id="profileSavebar">
+          <div class="profile-savebar pf-when-edit" id="profileSavebar">
             <button class="ghost-button profile-savebar-cancel" type="button" id="profileSavebarCancel">Cancel</button>
-            <button class="primary-button profile-savebar-save" type="button" id="profileSavebarSave">Save profile</button>
+            <button class="primary-button profile-savebar-save" type="button" id="profileSavebarSave">Save</button>
           </div>
           </section>
 
-          <section class="section-band integrations-panel" aria-labelledby="integrationsTitle">
-            <div class="panel-heading">
-              <div>
-                <h3 id="integrationsTitle">Integrations</h3>
-                <span>Connect a wearable to auto-sync rules</span>
-              </div>
-            </div>
+          <section class="pf-group pf-when-settings" aria-labelledby="integrationsTitle">
+            <h3 id="integrationsTitle">Devices</h3>
             <div class="integration-list" id="integrationList"></div>
+            <p class="pf-note">Connect one and matching check-ins fill themselves in, so your community can compare steps and sleep.</p>
+            <p class="pf-note"><strong>Apple Watch:</strong> get the free Google Health app on your iPhone, turn on Apple Health in it (Connections, then Apps &amp; services), then connect Fitbit or Apple Watch here with the same Google account.</p>
           </section>
 
-          <section class="section-band" aria-labelledby="publicPreviewTitle">
-            <div class="panel-heading">
-              <h3 id="publicPreviewTitle">Public preview</h3>
-              <span id="publicPreviewStatus"></span>
-            </div>
-            <div class="public-preview" id="publicPreview"></div>
-          </section>
-
-          <section class="section-band profile-account" aria-labelledby="accountTitle">
-            <div class="panel-heading">
-              <div>
-                <h3 id="accountTitle">Account</h3>
-                <span>Sign out of Pointwell on this device.</span>
-              </div>
-            </div>
+          <section class="pf-group pf-when-settings" aria-label="Account">
             <button class="ghost-button profile-signout-button" type="button" id="profileSignOutButton" hidden>Sign out</button>
           </section>
         </section>
       </main>
 
       <button class="coach-launcher coach-fab" id="coachLauncher" type="button" aria-label="Coach" aria-expanded="false" aria-haspopup="dialog">
-        <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.6 4.2L18 8.8l-4.4 1.6L12 14.6l-1.6-4.2L6 8.8l4.4-1.6L12 3z"/><path d="M18.5 14l.7 1.9 1.9.7-1.9.7-.7 1.9-.7-1.9-1.9-.7 1.9-.7.7-1.9z"/></svg>
+        <svg data-ic="sparkle" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.6 4.2L18 8.8l-4.4 1.6L12 14.6l-1.6-4.2L6 8.8l4.4-1.6L12 3z"/><path d="M18.5 14l.7 1.9 1.9.7-1.9.7-.7 1.9-.7-1.9-1.9-.7 1.9-.7.7-1.9z"/></svg>
         <span class="coach-launcher-badge" id="coachLauncherBadge" hidden>0</span>
       </button>
 
       <!-- Coach: floating bottom-left launcher + proactive peek bubble + pop-out chat panel -->
-      <div class="coach-peek" id="coachPeek" role="status" aria-live="polite" hidden></div>
 
       <div class="coach-panel" id="coachPanel" role="dialog" aria-label="Coach" hidden>
         <div class="coach-panel-head">
           <span class="coach-panel-title">
-            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.6 4.2L18 8.8l-4.4 1.6L12 14.6l-1.6-4.2L6 8.8l4.4-1.6L12 3z"/><path d="M18.5 14l.7 1.9 1.9.7-1.9.7-.7 1.9-.7-1.9-1.9-.7 1.9-.7.7-1.9z"/></svg>
+            <svg data-ic="sparkle" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.6 4.2L18 8.8l-4.4 1.6L12 14.6l-1.6-4.2L6 8.8l4.4-1.6L12 3z"/><path d="M18.5 14l.7 1.9 1.9.7-1.9.7-.7 1.9-.7-1.9-1.9-.7 1.9-.7.7-1.9z"/></svg>
             Coach <span class="quick-log-ai-tag">AI</span>
           </span>
           <button class="coach-proactive-toggle" id="coachProactiveToggle" type="button" aria-pressed="true" title="Proactive nudges on — tap to turn off">
-            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
+            <svg data-ic="bell" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
           </button>
-          <button class="coach-panel-close" id="coachPanelClose" type="button" aria-label="Close Coach"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+          <button class="coach-panel-close" id="coachPanelClose" type="button" aria-label="Close Coach"><svg data-ic="x" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
         </div>
         <div class="coach-thread" id="coachThread" aria-live="polite"></div>
         <form class="coach-input-row" id="coachForm">
           <button type="button" class="coach-icon-btn coach-photo-btn" id="coachPhotoButton" aria-label="Add a photo">
-            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+            <svg data-ic="camera" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
           </button>
           <button type="button" class="coach-icon-btn coach-mic-btn" id="coachMic" aria-label="Speak your log" aria-pressed="false" hidden>
-            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v1a7 7 0 0 1-14 0v-1"/><path d="M12 19v4"/></svg>
+            <svg data-ic="mic" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v1a7 7 0 0 1-14 0v-1"/><path d="M12 19v4"/></svg>
           </button>
           <input type="text" class="coach-input" id="coachInput" placeholder="Tell me what you did, or snap a photo" autocomplete="off" aria-label="Tell Coach what you did">
           <button type="submit" class="coach-icon-btn coach-send" id="coachSend" aria-label="Send">
-            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+            <svg data-ic="arrow-up" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
           </button>
         </form>
         <input type="file" accept="image/*" id="coachPhotoInput" hidden>
@@ -1609,13 +718,13 @@
       <div class="wearable-prompt" id="wearablePrompt" role="status" aria-live="polite" hidden></div>
     </div>
 
-    <script src="supabase-config.js?v=20261223-refined4"></script>
-    <script src="auth-helpers.js?v=20261223-refined4"></script>
-    <script src="scoring.js?v=20261223-refined4"></script>
-    <script src="insight.js?v=20261223-refined4"></script>
-    <script src="signals.js?v=20261223-refined4"></script>
-    <script src="wearables.js?v=20261223-refined4"></script>
-    <script type="module" src="auth.js?v=20261223-refined4"></script>
-    <script src="app.js?v=20261223-refined4"></script>
+    <script src="supabase-config.js?v=20261230-days3"></script>
+    <script src="auth-helpers.js?v=20261230-days3"></script>
+    <script src="scoring.js?v=20261230-days3"></script>
+    <script src="insight.js?v=20261230-days3"></script>
+    <script src="signals.js?v=20261230-days3"></script>
+    <script src="wearables.js?v=20261230-days3"></script>
+    <script type="module" src="auth.js?v=20261230-days3"></script>
+    <script src="app.js?v=20261230-days3"></script>
   </body>
 </html>

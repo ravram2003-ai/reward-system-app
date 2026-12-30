@@ -4,7 +4,8 @@
 // deterministic data lookup the app should run. It NEVER computes, estimates, or states any
 // number — every figure in an answer is computed in the client from local state. The model's
 // only job here is intent + routing (+ a short friendly reply for plain chat). Modeled on
-// parse-log for auth, the ANTHROPIC_API_KEY secret, and the LLM call; stateless, no DB.
+// parse-log for auth (../_shared/ai-guard.ts: signed-in people only, within a daily limit),
+// the ANTHROPIC_API_KEY secret, and the LLM call; stateless.
 //
 // Contract:
 //   POST { text, context?: { communities?: string[], systems?: string[],
@@ -16,6 +17,8 @@
 //        clarify?: string                                       // ambiguous → one question
 //      }
 //   -> 4xx/5xx { error: "<clean, user-facing message>" }
+
+import { refuseAiCall } from "../_shared/ai-guard.ts";
 
 const MODEL = "claude-haiku-4-5";
 const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
@@ -127,6 +130,10 @@ function messageForStatus(status: number): string {
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (req.method !== "POST") return jsonResponse({ error: "Method not allowed." }, 405);
+
+  // Signed-in people only, within their daily limit.
+  const refusal = await refuseAiCall(req, "coach-chat");
+  if (refusal) return jsonResponse({ error: refusal.error }, refusal.status);
 
   const apiKey = Deno.env.get("ANTHROPIC_API_KEY");
   if (!apiKey) {

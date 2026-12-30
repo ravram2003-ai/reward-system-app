@@ -262,6 +262,33 @@
       return null;
     }
   }
+  // "Working on" on a profile (profile-showcase.sql). Yours comes straight from your own row
+  // (null = never chosen, undefined = couldn't be read); anyone else's comes from the RPC, which
+  // checks who may see their profile and leaves out private communities the caller isn't in.
+  async function getShowcase(userId) {
+    var sb = getClient();
+    if (!sb || !userId) return undefined;
+    try {
+      var res = await sb.from("profiles").select("showcase").eq("id", userId).maybeSingle();
+      if (res.error || !res.data) return undefined;
+      return Array.isArray(res.data.showcase) ? res.data.showcase : null;
+    } catch (e) {
+      return undefined;
+    }
+  }
+  function saveShowcase(userId, items) {
+    return saveProfileFields(userId, { showcase: items });
+  }
+  async function profileShowcase(targetId) {
+    var sb = getClient();
+    if (!sb || !targetId) return [];
+    try {
+      var res = await sb.rpc("profile_showcase", { target: targetId });
+      return res.error || !Array.isArray(res.data) ? [] : res.data;
+    } catch (e) {
+      return [];
+    }
+  }
   // A filtered UPDATE can succeed with zero rows. Verify exactly one self row
   // was updated before reporting a successful save to the user.
   async function saveProfileFields(userId, patch) {
@@ -286,6 +313,7 @@
     if (!fields) return { error: { message: "Missing profile details." } };
     var patch = {};
     if (typeof fields.allow_motivation_when_behind === "boolean") patch.allow_motivation_when_behind = fields.allow_motivation_when_behind;
+    if (typeof fields.allow_friend_nudges === "boolean") patch.allow_friend_nudges = fields.allow_friend_nudges;
     if (typeof fields.display_name === "string") patch.display_name = fields.display_name;
     if (typeof fields.handle === "string") patch.handle = fields.handle;
     if (fields.visibility === "public" || fields.visibility === "private") patch.visibility = fields.visibility;
@@ -323,15 +351,28 @@
     }
   }
 
-  // The ONLY thing a sender learns about another member: one boolean.
-  async function isNudgeable(userId) {
+  // Whom you can nudge right now: friends who allow it, and members who asked for it and are behind.
+  // The database never says why someone isn't in it. null = couldn't tell.
+  async function fetchNudgeable() {
     var sb = getClient();
-    if (!sb || !userId) return false;
+    if (!sb) return null;
     try {
-      var res = await sb.rpc("is_member_nudgeable", { target: userId });
-      return res.error ? false : !!res.data;
+      var res = await sb.rpc("people_i_can_nudge");
+      return res.error ? null : (res.data || []).map(function (r) { return String(r.user_id); });
     } catch (e) {
-      return false;
+      return null;
+    }
+  }
+
+  // "Friends can nudge me". Read on its own, so a database without the column only hides the switch.
+  async function getFriendNudges(userId) {
+    var sb = getClient();
+    if (!sb || !userId) return null;
+    try {
+      var res = await sb.from("profiles").select("allow_friend_nudges").eq("id", userId).maybeSingle();
+      return res.error || !res.data ? null : res.data.allow_friend_nudges;
+    } catch (e) {
+      return null;
     }
   }
 
@@ -533,6 +574,38 @@
     }
   }
 
+  // Check-ins you can't type in (supabase/checked-checkins.sql). The server keeps the time and reads
+  // the tracker; these only ask it to. Every one returns { error, data }.
+  async function checkedRpc(name, args) {
+    var sb = getClient();
+    if (!sb) return { error: { message: "You need a connection for this." } };
+    try {
+      var res = await sb.rpc(name, args || {});
+      return { error: res.error || null, data: res.data };
+    } catch (e) {
+      return { error: { message: "Couldn't reach the server." } };
+    }
+  }
+  function startCheckinTimer(communityId, ruleId, day) {
+    return checkedRpc("start_checkin_timer", { p_community: communityId, p_rule: ruleId, p_day: day });
+  }
+  function stopCheckinTimer(seconds) {
+    return checkedRpc("stop_checkin_timer", { p_seconds: seconds == null ? null : Math.round(seconds) });
+  }
+  function syncTrackerCheckins(day) { return checkedRpc("sync_tracker_checkins", { p_day: day }); }
+
+  // Who has a timer going in your communities right now, you included.
+  async function fetchCheckinTimers() {
+    var sb = getClient();
+    if (!sb) return { error: { message: "No connection" }, timers: [] };
+    try {
+      var res = await sb.from("checkin_timers").select("user_id,community_id,rule_id,entry_date,started_at");
+      return { error: res.error || null, timers: res.data || [] };
+    } catch (e) {
+      return { error: { message: "Couldn't reach the server." }, timers: [] };
+    }
+  }
+
   // Upload an entry photo to the private "entry-photos" bucket. `folder` sets the
   // visibility path: "<community_id>/<user_id>" or "personal/<user_id>". Storage
   // policies (not this code) enforce who can read it. Returns { error, path }.
@@ -581,7 +654,7 @@
     if (!file) return { error: { message: "No photo selected." } };
     if (!uid) return { error: { message: "Sign in to set a profile picture." } };
     try {
-      file = await resizeImageForUpload(file, 1080, 0.8); // shrink storage + every future download
+      file = await resizeImageForUpload(file, 512, 0.85); // shrink storage + every future download
       var ext = "jpg";
       if (file.name && file.name.indexOf(".") > -1) {
         var raw = file.name.split(".").pop().toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -654,6 +727,20 @@
     }
   }
 
+  // Owner edits to a community (name, description, visibility, check-ins, device counting).
+  // Asks for the row back: an RLS-blocked update is otherwise reported as a success.
+  async function updateCommunity(communityId, patch) {
+    var sb = getClient();
+    if (!sb || !communityId) return { error: { message: "Couldn't save." } };
+    try {
+      var res = await sb.from("communities").update(patch).eq("id", communityId).select("id");
+      if (!res.error && !(res.data || []).length) return { error: { message: "Only the owner can change this." } };
+      return { error: res.error || null };
+    } catch (e) {
+      return { error: { message: "Couldn't reach the server." } };
+    }
+  }
+
   // Save a world's tile background onto its community row (world-tile-bg.sql). bg is
   // { kind, preset, opacity } or null to clear.
   //
@@ -668,7 +755,7 @@
       var res = await sb.from("communities").update({ tile_bg: bg || null }).eq("id", communityId).select("id");
       if (res.error) return { error: res.error, saved: false };
       var rows = res.data || [];
-      if (!rows.length) return { error: { message: "Only the world's owner can change its background." }, saved: false };
+      if (!rows.length) return { error: { message: "Only the community's owner can change its background." }, saved: false };
       return { error: null, saved: true };
     } catch (e) {
       return { error: { message: "Couldn't reach the server." }, saved: false };
@@ -807,22 +894,6 @@
   // (profile_post_likes / profile_post_comments) with the SAME shape as the community ones, so
   // the feed UI is reused. Photos REUSE the entry-photos bucket (uploadEntryPhoto / signed URL).
 
-  // Insert one of MY profile posts. Needs a photo OR a caption (mirrors the app rule + the CHECK).
-  async function uploadProfilePost(userId, message, photoPath) {
-    var sb = getClient();
-    if (!sb || !UUID_RE.test(String(userId))) return { error: { message: "Sign in to post." } };
-    var msg = (message == null ? "" : String(message)).trim().slice(0, 2000);
-    var photo = photoPath ? String(photoPath) : null;
-    if (!msg && !photo) return { error: { message: "Add a photo or caption." } };
-    try {
-      var res = await sb.from("profile_posts").insert({ user_id: userId, message: msg || null, photo_path: photo }).select().single();
-      if (res.error) return { error: res.error };
-      return { error: null, post: res.data || null };
-    } catch (e) {
-      return { error: { message: "Couldn't reach the server." } };
-    }
-  }
-
   // One user's profile posts (newest first). RLS returns only the ones the caller may see
   // (own + public, or private-but-approved-follower); used to render a profile's posts.
   async function fetchProfilePosts(userId, limit) {
@@ -957,10 +1028,13 @@
     // 'message' = a note inside a world's Activity (community-activity.sql). Sent only when asked
     // for, so the plain Feed composer keeps working before that migration runs.
     if (kind === "message") row.kind = "message";
+    // The id is made here and the row isn't asked for back: posts are read through can_view_post(),
+    // which can't see a row inside the very statement that adds it, so insert + select is refused.
     try {
-      var res = await sb.from("posts").insert(row).select().single();
+      row.id = crypto.randomUUID();
+      var res = await sb.from("posts").insert(row);
       if (res.error) return { error: res.error };
-      return { error: null, post: res.data || null };
+      return { error: null, post: row };
     } catch (e) {
       return { error: { message: "Couldn't reach the server." } };
     }
@@ -988,13 +1062,15 @@
     }
   }
 
-  // Only the caption and photo go to these audiences. The existing share RPC
-  // creates a separate Feed thread, with an idempotent link to the group post.
-  async function publishToAudience(userId, caption, photoPath, groups, feed) {
+  // The communities get the caption and photo; the check-ins you chose to show go on the Feed post
+  // only. The existing share RPC creates a separate Feed thread, with an idempotent link to the
+  // group post.
+  async function publishToAudience(userId, caption, photoPath, groups, feed, progress) {
+    progress = progress || [];
     if ((!groups.length && !feed) || (!String(caption || "").trim() && !photoPath)) {
       return { error: { message: "Choose an audience and add a caption or photo." } };
     }
-    const created = await createPost(userId, caption, photoPath, [], true);
+    const created = await createPost(userId, caption, photoPath, groups.length ? [] : progress, true);
     if (created.error || !created.post?.id) return { error: created.error || { message: "Couldn't create post." } };
     const id = created.post.id;
     const targets = groups.length ? groups.map(g => ({ type: "community", id: g.id, points: g.points }))
@@ -1003,7 +1079,7 @@
     if (linked.error) return { error: linked.error };
     if (!groups.length) return { feedId: id };
     if (!feed) return { groupPostId: id };
-    const shared = await shareToFeed(id, caption, photoPath || null, null);
+    const shared = await shareToFeed(id, caption, photoPath || null, progress.length ? { items: progress } : null);
     return { groupPostId: id, feedId: shared.id || null };
   }
 
@@ -1283,7 +1359,7 @@
       if (!ids.length) return empty;
       var [cRes, eRes] = await Promise.all([
         sb.from("communities").select("*").in("id", ids),
-        sb.from("community_entries").select("*").in("community_id", ids)
+        sb.from("community_entries").select("*").in("community_id", ids).order("entry_date", { ascending: false })   // one read has a row limit, so newest first
       ]);
       if (cRes.error) return Object.assign({}, empty, { error: cRes.error });
       if (eRes.error) return Object.assign({}, empty, { error: eRes.error });
@@ -1897,6 +1973,20 @@
     }
   }
 
+  // Every AI call goes through here. supabase-js sends the signed-in person's session token;
+  // the functions turn away anyone else (401) and anyone over their daily limit (429). When
+  // one says no, pass on its own plain message, not supabase-js's "non-2xx status code".
+  async function invokeAi(sb, slug, body) {
+    var res = await sb.functions.invoke(slug, { body: body });
+    if (!res.error) return res;
+    var response = res.error.context, said = null;
+    try { said = await response.json(); } catch (e) { /* no answer, or not ours */ }
+    return { error: {
+      message: said && typeof said.error === "string" ? said.error : "Couldn't reach the AI service.",
+      status: response && response.status
+    } };
+  }
+
   // "Generate with AI" — calls the generate-rules Supabase Edge Function, which runs
   // the Anthropic Claude call server-side (the API key never reaches the client).
   // Returns { error, system } where system = { title, category, description, explanation, rules:[...] }.
@@ -1907,7 +1997,7 @@
     }
     try {
       // Deployed Edge Function slug (Supabase auto-named it "bright-api").
-      var res = await sb.functions.invoke("bright-api", { body: inputs || {} });
+      var res = await invokeAi(sb, "bright-api", inputs || {});
       if (res.error) return { error: res.error };
       var data = res.data || {};
       if (data.error) return { error: { message: String(data.error) } };
@@ -1920,25 +2010,32 @@
     }
   }
 
-  // "Yesterday, recapped" — reuses the SAME generate Edge Function ("bright-api") with
-  // mode:"recap", passing yesterday's structured summary. Returns { error, recap } where
-  // recap is a short, warm, second-person prose string. Mirrors generateRules: never throws,
-  // degrades to { error } so the client can fall back to its own composed recap.
-  async function generateRecap(summary) {
+  // The chat that sets up a community or goal: what was said so far in, a short reply, a few
+  // questions and the check-ins out. Returns { error, data: { say, questions, build } }.
+  async function createChat(body) {
     var sb = getClient();
-    if (!sb || !sb.functions || typeof sb.functions.invoke !== "function") {
-      return { error: { message: "Recap needs a connection." } };
-    }
+    if (!sb || !sb.functions || typeof sb.functions.invoke !== "function") return { error: { message: "You need a connection for this." } };
     try {
-      // Same deployed slug as generateRules — the function branches on body.mode.
-      var res = await sb.functions.invoke("bright-api", { body: { mode: "recap", summary: summary || {} } });
+      var res = await invokeAi(sb, "create-chat", body);
       if (res.error) return { error: res.error };
-      var data = res.data || {};
-      if (data.error) return { error: { message: String(data.error) } };
-      if (typeof data.recap !== "string" || !data.recap.trim()) {
-        return { error: { message: "The AI returned an unexpected response." } };
-      }
-      return { error: null, recap: data.recap.trim() };
+      if (!res.data || !res.data.build || !Array.isArray(res.data.build.checkins)) return { error: { message: "The AI returned an unexpected response." } };
+      return { error: null, data: res.data };
+    } catch (e) {
+      return { error: { message: "Couldn't reach the AI service." } };
+    }
+  }
+
+  // Two lines on Today, worded by AI from facts the app worked out: { you, next }. The facts are only
+  // about you: nobody else is in them. Same deployed function as generateRules; it branches on
+  // body.mode. Never throws: on any error the app's own wording stays.
+  async function writeBrief(facts) {
+    var sb = getClient();
+    if (!sb || !sb.functions || typeof sb.functions.invoke !== "function") return { error: { message: "This needs a connection." } };
+    try {
+      var res = await invokeAi(sb, "bright-api", { mode: "recap", brief: facts });
+      var brief = !res.error && res.data && res.data.brief;
+      if (!brief) return { error: res.error || { message: "The AI returned an unexpected response." } };
+      return { error: null, you: String(brief.you || ""), next: String(brief.next || "") };
     } catch (e) {
       return { error: { message: "Couldn't reach the AI service." } };
     }
@@ -1947,7 +2044,7 @@
   // Smart quick check-in copy — the SAME generate Edge Function ("bright-api") with
   // mode:"checkin". Sends the un-logged rules (label/unit/kind/usual hour) and gets back
   // { intro, q: { ruleId: question } } — natural phrasing in each rule's own language.
-  // Mirrors generateRecap: never throws, degrades to { error } so the client keeps its own
+  // Mirrors writeBrief: never throws, degrades to { error } so the client keeps its own
   // composed questions. Copy ONLY — which rules to ask is decided locally.
   async function generateCheckin(payload) {
     var sb = getClient();
@@ -1955,7 +2052,7 @@
       return { error: { message: "Check-in needs a connection." } };
     }
     try {
-      var res = await sb.functions.invoke("bright-api", { body: { mode: "checkin", checkin: payload || {} } });
+      var res = await invokeAi(sb, "bright-api", { mode: "checkin", checkin: payload || {} });
       if (res.error) return { error: res.error };
       var data = res.data || {};
       if (data.error) return { error: { message: String(data.error) } };
@@ -1971,7 +2068,7 @@
 
   // Natural-language "quick log": send the user's text + their loggable rule catalog
   // to the parse-log Edge Function; get back validated draft entries + clarifications.
-  // Mirrors generateRules — sb.functions.invoke handles URL/apikey/JWT. Returns a
+  // Mirrors generateRules — invokeAi handles URL/apikey/JWT. Returns a
   // structured { error, entries, clarifications } and never throws.
   async function parseLog(text, rules) {
     var sb = getClient();
@@ -1980,9 +2077,7 @@
     }
     try {
       // Deployed Edge Function slug — must match how parse-log is deployed in Supabase.
-      var res = await sb.functions.invoke("parse-log", {
-        body: { text: String(text || ""), rules: Array.isArray(rules) ? rules : [] }
-      });
+      var res = await invokeAi(sb, "parse-log", { text: String(text || ""), rules: Array.isArray(rules) ? rules : [] });
       if (res.error) return { error: res.error };
       var data = res.data || {};
       if (data.error) return { error: { message: String(data.error) } };
@@ -2008,9 +2103,7 @@
     }
     try {
       // Deployed Edge Function slug — must match how coach-chat is deployed in Supabase.
-      var res = await sb.functions.invoke("coach-chat", {
-        body: { text: String(text || ""), context: context || {} }
-      });
+      var res = await invokeAi(sb, "coach-chat", { text: String(text || ""), context: context || {} });
       if (res.error) return { error: res.error };
       var data = res.data || {};
       if (data.error) return { error: { message: String(data.error) } };
@@ -2028,7 +2121,7 @@
 
   // "Snap a meal" — send a meal photo (base64, no data: prefix) + optional text hint to
   // the food-estimate Edge Function, which runs the Anthropic vision call server-side.
-  // Mirrors parseLog — sb.functions.invoke handles URL/apikey/JWT. Returns a structured
+  // Mirrors parseLog — invokeAi handles URL/apikey/JWT. Returns a structured
   // { error, estimate: { calories, protein, carbs, fat, items, note, confidence } } and
   // never throws. The numbers are rough ESTIMATES the caller must keep editable.
   async function estimateFood(imageBase64, mediaType, hint) {
@@ -2038,8 +2131,8 @@
     }
     try {
       // Deployed Edge Function slug — must match how food-estimate is deployed in Supabase.
-      var res = await sb.functions.invoke("food-estimate", {
-        body: { image: String(imageBase64 || ""), mediaType: String(mediaType || "image/jpeg"), hint: String(hint || "") }
+      var res = await invokeAi(sb, "food-estimate", {
+        image: String(imageBase64 || ""), mediaType: String(mediaType || "image/jpeg"), hint: String(hint || "")
       });
       if (res.error) return { error: res.error };
       var data = res.data || {};
@@ -2095,6 +2188,9 @@
     getWorldLayout: getWorldLayout,
     saveWorldLayout: saveWorldLayout,
     updateProfile: updateProfile,
+    getShowcase: getShowcase,
+    saveShowcase: saveShowcase,
+    profileShowcase: profileShowcase,
     setOnboardingCompleted: setOnboardingCompleted,
     searchProfiles: searchProfiles,
     createCommunity: createCommunity,
@@ -2120,7 +2216,12 @@
     getFriendTodayActivity: getFriendTodayActivity,
     getFriendsActiveToday: getFriendsActiveToday,
     generateRules: generateRules,
-    generateRecap: generateRecap,
+    createChat: createChat,
+    startCheckinTimer: startCheckinTimer,
+    stopCheckinTimer: stopCheckinTimer,
+    fetchCheckinTimers: fetchCheckinTimers,
+    syncTrackerCheckins: syncTrackerCheckins,
+    writeBrief: writeBrief,
     generateCheckin: generateCheckin,
     parseLog: parseLog,
     coachChat: coachChat,
@@ -2132,6 +2233,7 @@
     uploadWorldMedia: uploadWorldMedia,
     worldMediaSignedUrl: worldMediaSignedUrl,
     updateCommunityMedia: updateCommunityMedia,
+    updateCommunity: updateCommunity,
     saveCommunityTileBg: saveCommunityTileBg,
     getProfileCards: getProfileCards,
     likeEntry: likeEntry,
@@ -2142,7 +2244,6 @@
     deleteEntryComment: deleteEntryComment,
     deleteCommunityEntry: deleteCommunityEntry,
     deleteCommunityEntryByKey: deleteCommunityEntryByKey,
-    uploadProfilePost: uploadProfilePost,
     fetchProfilePosts: fetchProfilePosts,
     fetchFollowedProfilePosts: fetchFollowedProfilePosts,
     deleteProfilePost: deleteProfilePost,
@@ -2189,7 +2290,8 @@
     deleteContest: deleteContest,
     addContestMatches: addContestMatches,
     setContestMatch: setContestMatch,
-    isNudgeable: isNudgeable,
+    fetchNudgeable: fetchNudgeable,
+    getFriendNudges: getFriendNudges,
     subscribeInbox: subscribeInbox,
     fetchThread: fetchThread,
     blockUser: blockUser,

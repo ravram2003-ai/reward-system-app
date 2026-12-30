@@ -1,22 +1,16 @@
-// Pointwell — "Snap a meal" food-photo estimator Edge Function.
+// Pointwell — photo analysis Edge Function (food / workout / other).
 //
-// Takes a meal photo and returns a ROUGH calorie + macro estimate the user reviews and
-// edits before logging. Modeled on parse-log for auth, the ANTHROPIC_API_KEY secret, and
-// the LLM call — the only difference is a multimodal message (text + image block). Like
-// parse-log it's a stateless LLM proxy and never touches the database.
+// Takes ONE attached photo and returns a ROUGH, structured estimate the user reviews and
+// edits before logging. Modeled on parse-log for auth (../_shared/ai-guard.ts: signed-in
+// people only, within a daily limit), the ANTHROPIC_API_KEY secret, and the LLM call — with a
+// multimodal message (text + image block). Stateless.
 //
-// Contract:
-//   POST { image: base64 (no "data:" prefix), mediaType ("image/jpeg"|"image/png"|
-//          "image/webp"|"image/gif"), hint?: string }
-//   -> 200 { calories, protein, carbs, fat, items: string[], note, confidence (0-1) }
-//        Every number is the model's best ESTIMATE — the client labels it as such and
-//        keeps it editable. We never claim precision.
-//   -> 4xx/5xx { error: "<clean, user-facing message>" }
-//
-// The output is SANITIZED server-side: numbers are coerced to finite, non-negative,
-// rounded values; strings are clamped; nothing here is trusted as exact.
+// The output is SANITIZED server-side: numbers coerced to finite, non-negative, rounded;
+// strings clamped; kind clamped to an enum; nothing is trusted as exact.
 
-const MODEL = "claude-haiku-4-5"; // multimodal + cheap — fine for a rough estimate
+import { refuseAiCall } from "../_shared/ai-guard.ts";
+
+const MODEL = "claude-haiku-4-5";
 const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
 
 const CORS = {
@@ -26,8 +20,6 @@ const CORS = {
 };
 
 const ALLOWED_MEDIA = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
-// base64 of a ~6MB image ≈ 8M chars. Reject larger bodies so a giant payload can't
-// amplify cost (the client already caps photos at 5MB before upload).
 const MAX_IMAGE_CHARS = 9_000_000;
 
 const SYSTEM_PROMPT = `You analyze ONE photo a user attached in a habit/goal tracker and return a structured, ROUGH estimate they will review and edit. First classify the image into "kind":
@@ -65,8 +57,7 @@ function clamp01(v: unknown): number {
   return Math.max(0, Math.min(1, n));
 }
 
-// Non-negative, finite, rounded to a whole number (or 1 decimal for macros). A negative
-// or NaN value from the model becomes 0 — never a fabricated guess of our own.
+// Non-negative, finite, rounded. A negative or NaN value becomes 0 — never a fabricated guess.
 function nonNegNumber(v: unknown, decimals = 0): number {
   const n = Number(v);
   if (!Number.isFinite(n) || n < 0) return 0;
@@ -109,10 +100,14 @@ Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (req.method !== "POST") return jsonResponse({ error: "Method not allowed." }, 405);
 
+  // Signed-in people only, within their daily limit.
+  const refusal = await refuseAiCall(req, "food-estimate");
+  if (refusal) return jsonResponse({ error: refusal.error }, refusal.status);
+
   const apiKey = Deno.env.get("ANTHROPIC_API_KEY");
   if (!apiKey) {
     console.error("ANTHROPIC_API_KEY secret is not set on this Edge Function.");
-    return jsonResponse({ error: "Food estimates aren't configured yet." }, 500);
+    return jsonResponse({ error: "Photo analysis isn't configured yet." }, 500);
   }
 
   let input: Record<string, unknown> = {};
@@ -127,7 +122,7 @@ Deno.serve(async (req: Request) => {
   const mediaType = ALLOWED_MEDIA.has(String(input.mediaType)) ? String(input.mediaType) : "image/jpeg";
   const hint = String(input.hint ?? "").trim().slice(0, 200);
 
-  if (!image) return jsonResponse({ error: "Attach a photo of the meal." }, 400);
+  if (!image) return jsonResponse({ error: "Attach a photo first." }, 400);
   if (image.length > MAX_IMAGE_CHARS) return jsonResponse({ error: "That photo is too large — try a smaller one." }, 400);
 
   try {
@@ -146,7 +141,7 @@ Deno.serve(async (req: Request) => {
           role: "user",
           content: [
             { type: "image", source: { type: "base64", media_type: mediaType, data: image } },
-            { type: "text", text: hint ? `The user added: "${hint}". Estimate this meal.` : "Estimate this meal." },
+            { type: "text", text: hint ? `The user added: "${hint}". Analyze this photo.` : "Analyze this photo." },
           ],
         }],
       }),
@@ -158,12 +153,12 @@ Deno.serve(async (req: Request) => {
       return jsonResponse({ error: messageForStatus(resp.status) }, 502);
     }
 
-    const data = await resp.json();
-    const out = (data?.content || [])
-      .filter((b: any) => b?.type === "text")
-      .map((b: any) => b.text)
-      .join("");
-
+    const data = await resp.json().catch(() => null);
+    if (!data || !Array.isArray(data.content)) {
+      console.error("Unexpected Anthropic response shape");
+      return jsonResponse({ error: "The AI returned an unexpected response. Please try again." }, 502);
+    }
+    const out = data.content.filter((b: any) => b?.type === "text").map((b: any) => b.text).join("");
     const parsed = extractJson(out);
     if (!parsed || typeof parsed !== "object") {
       return jsonResponse({ error: "The AI returned an unexpected response. Please try again." }, 502);

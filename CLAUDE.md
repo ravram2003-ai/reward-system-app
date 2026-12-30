@@ -41,65 +41,176 @@ repeat them and the app stays consistent.
    results. If the server is already running, just re-share the link.
 
 ## Product decisions (keep consistent with these — don't reintroduce removed things)
-- **Navigation:** bottom tabs = **Worlds · Feed · (+ log) · People · Profile**. Top-right header
-  cluster = **Arrange (Worlds only) · Search · Alerts (bell) · Chats**, each badge its own live
-  count. The center **"+" FAB logs an entry only**. Coach lives in the Today card and the
-  composer header, not a floating button. Build is no longer a tab: reach it from "+ New world"
-  on Worlds or from a world's Rules / Rules & settings.
-- **Worlds = the home screen.** Top to bottom: the Today card (worlds done · check-ins left ·
-  streak), the "your people today" strip (ring = share of check-ins done across the worlds you
-  share — never a points sum; points stay per world, one tap away), then world tiles (medium by
-  default, one ⋯ menu each: size · background · rules · hide). Hiding a world is reversible
-  (Undo toast + "Hidden from home" row).
-- **Worlds is split into Personal (only your progress; one combined ring = share of check-ins) and
-  Communities (people strip, rank and leaderboards).** A segmented toggle at the top switches; each
-  segment has its own pager. Personal tiles list every check-in (3 visible, scroll for more); community
-  tiles keep their mini leaderboard with "✓ next check-in" + "+N more" → a sheet of every check-in. All
-  quiet logs, no composer. Tile rings show check-ins done/total, never points.
-- **World page tabs: Standings · Activity · Compete · Members.** Activity = every member's logs merged
-  per person per day + messages / photos / notes, with likes and comments. Members only (RLS). Logging
-  never creates a post; the day "anchor" post is created on demand (ensure_activity_post). Nothing in
-  Activity appears in the main Feed. About lives behind the header's About button.
-- **Tiles are fixed height per size (widget rule): content adapts, the grid never reflows.** A finished
-  world keeps its slot and shows a recap (logged today, streak, tomorrow's first check-in) after a
-  one-time celebration. Recap chips expand in place (tap) into the progress row: + / ✎ to
-  add, today's entries with ✕ (bare logs only; posts keep their feed delete). Deleting the
-  only entry reopens the check-in. A finished community tile shows the newest comment on your
-  activity today (tap → that world's Activity) + a "Photo or note" button.
-- **Counters can go past their goal:** logged counters stay on the tile as progress rows (goal tick,
-  amber past goal, points, next-point hint, + buttons; quiet logs). No caps unless a rule sets
-  maxDailyPoints.
-- **People = the fourth tab.** Everyone you follow or share a world with, sorted by active
-  today, with ring + streak + one-tap Cheer; the one place to find people. A profile opened from
-  anywhere leads with progress (streak, 7-day dots, You · Them, shared worlds) before photos.
+- **Words people see:** *community* (you + others), *goal* (just you), *check-in* (one thing you do and count),
+  *username*. Never show "world", "system", "rule", "handle" or "Build" in the UI. The code keeps its
+  old names (`world`, `system`, `rule`), so don't rename those.
+- **Navigation:** bottom tabs = **Today · Feed · (+) · Communities · Friends**. Header = **Search ·
+  Alerts (bell) · Chats · your picture (your profile)**, each badge its own live count. Communities and
+  Friends are always two separate tabs: places and people. There is no Worlds or Build tab. On desktop
+  the same tabs sit in the left column and nothing else does (no sidebar widgets). Friends stays at the bottom, not Search:
+  you go there every day (who's in, cheer, nudge, requests), and Search is one tap away in the header of every screen.
+- **Search** finds people, communities to join, your own communities and goals, and your check-ins (with Log).
+- **Communities tab:** where your communities and goals live, and the only place they're listed. A switch, **Communities / Goals** (never "Just me"),
+  and under it each one as its own little world: its color (or its background picture) in a band at the
+  top with its face and your ring for today, and every word below it on a plain dark surface, never on the
+  picture. Under the name each world shows one thing you pick in Edit (`WORLD_SHOWS`): your place this week,
+  how far to the next person, and who checked in last today, a friend before anyone newer (the default;
+  `worldLatest`), leaders this week (top three and always you), who's in, your check-ins, or your week. A
+  goal, or a community with nobody else yet, shows your week or your check-ins. Tap = its page. One
+  hidden from Today is still here. **+ New** sits at the top beside Edit; "Find a community"
+  and "Open to join" find others. The small **crossed swords** before Edit open Compete.
+- **Arranging the worlds:** Edit there makes the tiles themselves move (`onWorldPick`). Drag one onto another
+  and it takes that place; a mouse picks up at once, a finger holds for a moment so a swipe still scrolls, and
+  arrow keys work too. A tap opens that one's settings. No list and no handles on this page.
+- **Today = a summary, nothing to manage.** Three things (`renderWorldGrid`): **the brief**, **Up next**, **Your week**. It covers your
+  communities and goals together. No Edit, no "+ New", no list of cards and no switch there: logging lives in "+" and on a
+  community's or goal's page, arranging lives on Communities. Don't add another way to add things to Today.
+- **The brief is words, the numbers are apart.** The title says good morning. The brief opens with something short and warm
+  about your day ("Keep the momentum up.", "Good start.", "That's everything. Nice work."; `briefYou`, never praise for something
+  you haven't done), then one plain line: yesterday until you log something, then what's done, and your days in a row. A counter short of
+  its goal is "6,200 steps so far", never "done". Then **the race** (`raceHtml`): whoever is closest to you
+  this week in points, two bars, tap for that community's Standings; nothing when nobody is close. Then **Who's in today** (`newsHtml`): up to three
+  updates in plain words, what a friend did and when, or that they're well ahead of their own last week, each with one tap to cheer. No rings on
+  people there (nobody could tell what they meant), never a points sum, and don't call it "Your people". The app always
+  writes it from what's really logged. AI may word your own line better (`wordBrief`: once an hour, five a day, nothing about other people is
+  sent) and its words only show while they're still true. There is no separate recap card in Coach.
+- **Up next** (`nextUp`, `sayWhy`): "Don't forget **Steps** and 2 more", then three check-ins, picked by what you do most and at this time of day, each
+  once however many communities count it, and each with its true reason: a group streak that needs you, days in a row, "Puts you ahead of Priya", who has
+  done it already. Something you've never done comes after your habits and only with a reason (`tryNext`). One tap logs
+  it in every place it counts (Undo takes all of it back). **What you finish leaves the list**; "2 done ›" opens today in Your week. When nothing is left it
+  says so and offers **Post your day**. The rest don't change under your finger. **One more thing** at the bottom adds the next best one. The app picks
+  (instant, always true); AI may only word the line over the list.
+- **Certain days:** a check-in can be for some days of the week only (`rule.days`, "Which days?" in its editor, `isDueOn`). On the others it isn't in Up next,
+  your ring or Coach's reminders, breaks no streak and never counts against your week. You can still log it.
+- **Your week** (`weekCardHtml`, `openWeek`): the percent, a bar a day, against last week, then what's **Strongest** and what's **Slipping** or
+  **Picking up** (seven days against the seven before; a day still open never counts against you). Tap it for the same Trends as a goal's
+  page, over everything you do. A check-in that counts in two places is one. "Make it a post" shows there when you tap today or yesterday. A
+  community's page has the same week as one slim row (`statsStripHtml`) with your place and streak; a zero is left out.
+- **A check-in is a slim row** wherever you log it (Today, a community's or goal's page): its picture with today's progress drawn around it,
+  and **one control on the right that logs it**: a round tick for done / not done (tap again to take it back), a "+ amount" pill for amounts.
+  A toast with **Post** and **Undo** follows;
+  tapping the name opens the log sheet (other amounts, "Not today", today's entries). Logging never posts by itself: **Post** opens the post page with it already on. A timer check-in has Start there instead (then its running clock), a watch-or-band one Connect or a watch.
+  Counters keep a + after the goal is met. A page shows four rows, then "Show all" (more than eight get a "Find a check-in" box).
+- **A check-in's picture** (`checkinTile`): a white icon on its own rich color with a soft glow, found from its name; a letter only when nothing
+  fits. Whoever sets it up can pick an emoji instead (`rule.icon`, "Picture" in the check-in's editor), and everyone sees that one.
+  The tiles on "+" wear the same color (`data-k`). Don't go back to flat, dim icons.
+- **Hidden from Today is never a dead end:** when nothing you count on Today has check-ins but hidden ones do, a row says so and
+  brings them back in one tap.
+- **Check-ins come in the order you do them most** (`arrangeCheckins`, `habitDays`) on a community's page.
+  Drag one in Edit and that order is yours; "Put what I do most first" goes back. Today's logging never moves them.
+- **What you finish sinks to the bottom** (`sinkDone`) of its list. A counter is finished at its goal. Nothing moves under your finger:
+  places hold while you're tapping, then everything glides at once. It is only how today is drawn; your own order isn't changed.
+- **Edit is about one community or goal** (`openCustomize(key)`): from Communities → Edit → tap one, or the sliders on its page. Whether it
+  counts on Today, what its tile shows, its check-ins (order, and which you see), Invite, Settings / About / Edit check-ins, and Background.
+  No ⋯ menus on cards. The arrangement is yours alone and lives in `profiles.world_layout`. A hidden check-in leaves your count, your
+  ring, Up next and Coach's reminders, but stays loggable from "+" and still scores.
+- **Every community and goal has a face** (`worldFaceHtml`): its picture, or a colored badge with an icon or
+  initials from its name. Squares are places, circles are people. Use it wherever one is listed. The owner
+  sets the picture on its page or in its settings.
+- **Finishing a community's check-ins offers one "Post your day" button** on its page. The sheet asks who sees it: the community (on;
+  goes on your day in its Activity), the Feed (off), or both. It needs words or a photo. On the
+  Feed post you can leave check-ins out.
+- **Group streak** (the flame on a community card) = days in a row with at least two people in, so
+  nobody carries it alone. Confetti plays when you finish your Up next list or a community, or everyone is in, never otherwise.
+- **The order of your communities is yours.** Only you change it, in Edit on Communities.
+- **A community's page** reads top to bottom: who's in today and your numbers, your check-ins (always there, whichever tab is open),
+  then the tabs **Standings · Activity · Compete · Members**, which stay in view as you scroll. Standings is only the ranking:
+  Points or one measure (steps, sleep…), and Today / This week / Month / All time. Live matches are in Compete and Trends open
+  from your numbers, so don't put either back in Standings. Activity = every member's logs merged per person per day + messages / photos / notes, with
+  likes and comments. Members only (RLS). Logging never creates a post; the day "anchor" post is
+  created on demand (ensure_activity_post). Nothing in Activity appears in the main Feed. Members
+  has Add friend. A personal goal opens the same page without the social tabs.
+- **Compete** = one board (`competeBoardHtml`), shown as each community's tab and on its own page behind
+  the swords on the Communities page, where it covers all of them: what's waiting for an answer, what's live, start one, past.
+  Three kinds, always called **Tournament** (3 or more people: win your match to go through), **Teams** (4 or
+  more) and **One on one**; never "contest" or "battle". Everyone in the community sees what's on, playing or
+  not, and any member can start one. The number on the tab is what you're in or have to answer.
+  They run in whole days, so the clock and the counted days always match. One scorer (`contestScore`): points,
+  or a check-in's real amount. Winners show in the next round at once for everyone; a tie sends through whoever
+  was drawn first. Calling one off asks twice. A standalone bracket or duel never gets its own colors or emojis.
+- **Trends** (`renderTrends`, on a goal's page, and in a sheet from a community's numbers): one chart and one set of numbers, always
+  about the same thing (`trendView`). **Week** (a bar a day), **4 weeks** (a square a day, brighter = more done) or **8 weeks** (a bar a
+  week). Tap a day or a week, or slide along the bars, and the big number, the three facts and the list under it become that one's; the
+  rest dims. Tap it again (or its ✕) to go back; the arrows go to the one before or after. With nothing tapped, the list has a row per
+  check-in, and tapping one makes everything about just that one, in its own unit, with its goal as a line. A community starts with
+  you, lets you look at one person, and ends with Everyone: how many were in each day, tap for who. Today can lift a week, never
+  drag it down. The percent gives part credit for a counter on its way, so a count beside it says "logged", not "done". Never "0 of 0
+  days", never a comparison with nothing. Bars on tracks and squares, one color, no line charts.
+- **Every icon answers a tap** with one small move of its own, like the crossed swords: the bell swings, + turns, the sun rises
+  (`playIcon`; a new icon needs a `data-ic` name, and `svgIcon` adds it).
+- **Motion** is short and the same everywhere: a screen rises in, the switch's pill slides, rings move on from where they
+  were, sheets slide away (`comeIn`, `leave`, `moveFills`). All of it is off under reduced motion.
+- **One Create page for goals and communities** (`renderCreateHome` → `renderDraftEditor`): who's in
+  (Only me / Friends / Anyone) → say what you want or start blank → check it over. Editing uses the
+  same page. The full scoring editor (bonus levels, penalties, totals) is behind "Advanced scoring".
+- **Say it, and it's built** (`renderCreateChat`, edge function `create-chat`): you say what you want in your own
+  words and it sets up the check-ins at once, then asks the two or three questions whose answers would change
+  them, one at a time, with answers to tap ("You pick" skips). Two rounds of questions at most, always a way
+  past them, and you always end on the same check page. Nothing is made until you press Create.
+- **A check-in can ask for proof** (`checkinProof`): **Tap it in** (you log it), **Timer** (only time between Start
+  and Stop in the app counts) or **Watch or band** (only a tracker's number counts, unless "People can type it
+  in too" is on). The database holds everyone to it (`checked-checkins.sql`), so never add a way to type one in.
+- **The timer:** one at a time, kept by the server for communities, running on with the app closed. Its bar sits
+  over the tabs on every screen. People in the community see who is at it right now. A very long one asks
+  before it counts; you can always count less, never more.
+- **Friends = its own tab, never mixed with Communities.** Requests, who has checked in today, who hasn't, people you may know.
+  Each row says in words what they did today or when they last logged.
+  One tap to **Cheer** (checked in) or **Nudge** (not yet), one to message. Friends can nudge each other once a day
+  unless you switch "Friends can nudge me" off; anyone else needs "Community members can nudge me" on and you
+  behind (`can_nudge`). Nudge only shows on people it works for (`people_i_can_nudge`).
+- **Someone's profile** leads with streak and "You and <name> today" (both people's progress in each
+  shared community) before photos.
 - **Browser history is real:** one entry per screen change, so hardware Back steps back in-app.
 - **A community = a shared reward system + members.** Inviting people turns a personal
-  system into a community. Build creates and edits both.
-- **Profile visibility = request-to-follow.** Public profiles are open: feed, communities,
-  systems, and follower/following counts are visible, and anyone can follow instantly.
-  Private profiles are **fully locked** (only name/avatar + "Request to follow") until the
-  owner approves. Follower/following counts may show on both.
-- **Own profile** opens the public self-view ("what others see") with a **Settings**
-  button top-right (→ the Profile & privacy edit form). Follow/Message are hidden on your
-  own profile.
+  system into a community. The Create page makes and edits both.
+- **Two ways to connect.** **Add friend** is the main button everywhere (mutual; the other person
+  accepts; you can cheer, nudge and see each other's day). **Follow** is the lighter, one-way option
+  on public profiles (you see their posts). Private profiles are **fully locked** (name, avatar and
+  "Add friend" only) until the owner accepts. Follower/following counts may show on both.
+- **Own profile** shows what others see, plus **Edit profile** (photo, name, username, bio, cover, what
+  shows under "Working on") and
+  a separate **Settings** page (privacy, nudges, devices, sign out). Follow/Message are hidden on it.
+- **"Working on" on a profile** is one line with "See all". You pick what it shows. Until you do: your
+  communities, no goals. A private community is only ever shown to its members, and a goal shows its name
+  only (`profile_showcase()` decides, not the app).
 - **Feed = deliberate shared posts only** (a post needs a caption and/or photo; a bare log never
   reaches the Feed). Friends = shared posts from people you follow + you; Discover = public shared
   posts from accounts you don't follow (ranking unchanged). (Onboarding suggestions fall back to
   popular when nothing matches; the main Discover feed stays strict.)
 - **Bell vs Chats:** the bell is for social activity ABOUT you (likes, comments, friend
   requests/accepts, kudos). **Direct messages go to Chats only — never the bell.**
-- **Add Entry:** the submit button sits at the **bottom** of the form and reads
-  **"Post <rule>"**. Entries can include an optional photo + caption.
-- **What counts as a post:** Logs live in each world's Activity. A Feed post is a deliberate share
-  (Share to Feed from Activity / the tile, or "Also share to Feed" in the composer) with caption
-  and/or photo; Share to Feed creates a new post with its own thread (Activity comments never
-  leak). Profile "Recent posts" = photo posts.
+- **"+" = say it, snap it or choose it.** One box ("I ran 5 km this morning"): it finds check-ins as you type ("car" finds Cardio), AI reads a sentence
+  when you ask, and **Scan with AI** reads a photo. Under it **Choose a check-in** opens every one, each once, saying where it counts; from a
+  community's page its own come first. Then **Make it a post** (optional): words and a photo. **No suggestions here**: what's left to do is on Today
+  ("Don't forget…"). No Edit, and no communities or goals listed. What you pick shows with its amount and an ✕. The main button appears once there is
+  something to do and always says what will happen ("Log Workout", "Post to Dawn Patrol", "Post to feed").
+  If what you typed fits several check-ins, all are added and you remove the ones you don't want. The old Add Entry page is gone.
+- **Anything you log can become a post:** Post on the toast, "Make it a post" on today or yesterday in Your week, or Post your day when you're done.
+- **Coach logs only where you say.** Its card has one row per check-in and a chip per place that counts it (all on;
+  tap one off, or say "just <name>" / "everywhere"). Log it and Log & post use the ones left on, nothing else.
+  There is no "log everywhere" switch.
+- **Coach says where you stand** (`coachRace`): "You're 1 point behind Priya in Dawn Patrol this week. Miles run puts you ahead.", with a button to log it. Once a day
+  per person, and off with its other reminders.
+- **Who sees a post:** two kinds of places only. **The community it belongs to** (its members) and **the Feed**
+  (it's on your profile too). The Feed row always says who that is: "Private account: only your friends" or
+  "Public account: anyone can see it". With a check-in, the only communities offered are the ones it counts in,
+  and they start on; the Feed always starts off. Never offer unrelated communities. Words with no check-in: you
+  pick. From the Feed's box: the Feed, and **Add progress** puts something you did on the post: what you logged
+  today, or something new, which is logged when you post. Coach's "Log &
+  post" opens this same page. Photos and words live on the post, never on the check-in: a public community's
+  check-ins can be read on profiles.
+- **What counts as a post:** Logs live in each community's Activity. A Feed post (also on your profile) is a
+  deliberate share with a caption and/or photo. "Post to feed" from Activity creates a new post with its own thread (Activity comments never leak).
+  On a profile, Photos = pictures, Posts = everything posted there, words included.
 - **Onboarding (4 steps, shown once via `profiles.onboarding_completed`):** Welcome →
   Create profile (name, photo, public/private) → interests (popular + niche + add-your-own
   + level + how-you-stay-on-track) → AI picks (a generated personal system + public
   systems to copy + communities to join). **The old "Build my own / Join a community"
   fork is removed — do not bring it back.** To re-test, reset `onboarding_completed`.
-- **"Default daily target" was removed** — targets are per system/community now.
+- **Errors in plain words.** People read what didn't happen and what to do, never the database's own text;
+  that goes to the console (`communityDbError`, and a last check in `showToast`).
+- **Removed on purpose:** default daily target (targets are per check-in), dashboard modules and charts,
+  sidebar widgets, tile sizes.
 
 ## Ideas / backlog
 Future ideas (not yet built) are tracked in `IDEAS.md` (e.g. subcommunities). Add new

@@ -57,11 +57,14 @@
     const dailyTarget = numberOrDefault(rule.dailyTarget, simpleStyle === "yesNo" ? 1 : 100);
     const everyAmount = numberOrDefault(rule.everyAmount ?? rule.awardEvery, Math.max(1, dailyTarget / 2));
     const inputMethod = simpleStyle === "yesNo" ? "toggle" : (rule.inputMethod || "slider");
-    const source = normalizeRuleSource(rule, label, unit);
+    // A timer check-in: only minutes between Start and Stop in the app count, so nothing else feeds it.
+    const timed = rule.timed === true && !["yesNo", "penalty"].includes(simpleStyle);
+    const source = timed ? { dataSource: "manual", sourceMetric: "manual", dataSources: [] } : normalizeRuleSource(rule, label, unit);
     return {
       id: cleanText(rule.id || makeId("rule")),
       label,
       category: cleanText(rule.category || "Personal habits"),
+      icon: cleanText(rule.icon).slice(0, 12),   // a picture someone picked (an emoji), else the app finds one
       metric: cleanText(rule.metric || label.toLowerCase()),
       unit,
       simpleStyle,
@@ -85,11 +88,23 @@
       sourceMetric: source.sourceMetric,
       dataSources: source.dataSources,
       allowManualOverride: rule.allowManualOverride !== false,
+      timed,
+      days: normalizeDays(rule.days),
       style: rule.style,
       type: rule.type,
       threshold: rule.threshold,
       points: rule.points
     };
+  }
+
+  // The days a check-in is for, 0 = Sunday. None = every day.
+  function normalizeDays(days) {
+    const list = [...new Set((Array.isArray(days) ? days : []).map(Number))].filter((n) => Number.isInteger(n) && n >= 0 && n < 7).sort();
+    return list.length === 7 ? [] : list;
+  }
+  function isDueOn(rule, dateKey) {
+    const days = normalizeDays(rule.days);
+    return !days.length || days.includes(new Date(`${dateKey}T12:00:00`).getDay());
   }
 
   function normalizeLegacyRule(rule) {
@@ -113,7 +128,8 @@
       dataSource: rule.dataSource,
       sourceMetric: rule.sourceMetric || rule.syncedMetric,
       dataSources: rule.dataSources,
-      allowManualOverride: rule.allowManualOverride
+      allowManualOverride: rule.allowManualOverride,
+      timed: rule.timed
     };
 
     if (style === "targetBonus") {
@@ -384,7 +400,8 @@
     // chase / plaid) is no longer "supported", so it falls back to manual below.
     const supported = new Set(["manual", "google-health", "whoop", "calculated"]);
     const savedSource = cleanText(rule.dataSource || rule.source || "");
-    if (shouldStayManualSource(label, unit)) {
+    // (Unless someone picked a tracker for it: "Morning steps" can still come from one.)
+    if (shouldStayManualSource(label, unit) && !(Array.isArray(rule.dataSources) && rule.dataSources.length)) {
       return { dataSource: "manual", sourceMetric: "manual" };
     }
     const inferred = inferRuleSource(label, unit);
@@ -483,6 +500,7 @@
     inputMethodLabels,
     createRule,
     normalizeRule,
+    isDueOn,
     calculateRule,
     calculateSystem,
     describeRule,

@@ -97,7 +97,7 @@ HARD RULES:
 
 // Brief mode — the two lines at the top of Today and the one over its short to-do list. The app works out the facts (and has its own
 // plain wording for them); this only says them better. People arrive as {A}, {B}…, never by name.
-const BRIEF_SYSTEM_PROMPT = `You write two short lines for the home screen of Pointwell, an app where friends check in on daily habits together. They should make the reader want to go and do the next thing.
+const BRIEF_SYSTEM_PROMPT = `You write a few short lines for Pointwell, an app where friends check in on daily habits together. Two are for the home screen and should make the reader want to go and do the next thing. The others go in the box at the top of the feed, and should make them want to tell their friends about their day.
 
 You receive facts about the reader's day. Never write anybody's name.
 
@@ -106,13 +106,19 @@ Write:
   If they have done something today: sum up what they've done today and how much is left. Don't mention yesterday.
   If they haven't: sum up yesterday in one sentence containing the word "yesterday". Don't say what to start with: "next" is for that.
 - "next": one sentence over the short list of what to do next, 80 characters at most. Say the thing worth noticing in it: a streak that continues today, something others have done already, one that moves them up in the standings, which one is the quick start. Speak only of what is still to do. The list is right below it, so don't read it out. Empty string if there is no list.
+- "asks": four different lines for the feed's box, 70 characters at most each, built from "For the feed's box" only. Each one asks something they would enjoy answering in a sentence, about what they really did, and ends with a question mark.
+  Make the four differ in kind: how it felt, what made it work, the story behind it, what comes next. Lead with whatever is marked first time, best or back after a break. Name the check-in or its amount in at least two.
+  Good: "5 km done. What got you out the door?" "Back on the guitar. What did you play?" "Three in one day. Which one nearly didn't happen?"
+  Bad, because anybody could be asked it: "How was your day?" "What's on your mind?" "Share your progress!"
+  Bad, because it wasn't in the facts: a time of day, a place, a reason, a feeling you say they had.
+  If nothing is done yet today, ask about the day ahead or the one thing named there. If they have posted already, ask for something they haven't told yet.
 
 HARD RULES:
 - Use ONLY the facts given. Never invent an amount, a habit, a streak or a place.
 - Something marked "so far" isn't at its goal yet: never call it done.
 - Plain, warm words, like a friend texting. No guilt, no pressure, no health, medical, diet or weight advice.
 - No emojis, hashtags, markdown or quotation marks inside the lines.
-- Output ONLY minified JSON, no prose and no code fences, exactly: {"you":"...","next":"..."}`;
+- Output ONLY minified JSON, no prose and no code fences, exactly: {"you":"...","next":"...","asks":["...","...","...","..."]}`;
 
 // Build the user turn for the brief: the app's facts → readable lines.
 function buildBriefMessage(input: Record<string, unknown>): string {
@@ -134,6 +140,13 @@ function buildBriefMessage(input: Record<string, unknown>): string {
   const next = (Array.isArray(b.next) ? b.next : []).slice(0, 6);
   next.forEach((n: any) => lines.push(`- ${s(n?.what)}${s(n?.why) ? `: ${s(n.why)}` : ""}`));
   if (!next.length) lines.push("- nothing");
+  const ask = obj(b.ask), notes: Record<string, string> = { first: "first time ever", best: "their best in a month" };
+  lines.push(`For the feed's box (${s(ask.day)}, ${["morning", "afternoon", "evening"][num(ask.part)] || "daytime"}):`);
+  const did = (Array.isArray(ask.did) ? ask.did : []).slice(0, 5);
+  did.forEach((d: any) => lines.push(`- did today: ${s(d?.what)}${s(d?.note) ? ` (${notes[s(d.note)] || `back after a break, first time ${s(d.note)}`})` : ""}`));
+  if (!did.length) lines.push(`- nothing done yet today${s(ask.next) ? `, next on their list: ${s(ask.next)}` : ""}`);
+  if (num(ask.streak) > 2) lines.push(`- ${num(ask.streak)} days in a row`);
+  if (ask.posted === true) lines.push("- they have already posted today");
   return lines.join("\n");
 }
 
@@ -296,7 +309,7 @@ Deno.serve(async (req: Request) => {
         headers: { "x-api-key": apiKey, "anthropic-version": "2023-06-01", "content-type": "application/json" },
         body: JSON.stringify({
           model: MODEL,
-          max_tokens: 200,
+          max_tokens: 420,
           system: BRIEF_SYSTEM_PROMPT,
           messages: [{ role: "user", content: buildBriefMessage(input) }],
         }),
@@ -313,7 +326,8 @@ Deno.serve(async (req: Request) => {
       // A line that runs long isn't cut in half; the app uses its own wording instead.
       const line = (v: unknown) => typeof v === "string" && v.trim().length <= 130 ? v.trim() : "";
       if (!parsed || typeof parsed !== "object") return jsonResponse({ error: "The AI returned an unexpected response." }, 502);
-      return jsonResponse({ brief: { you: line(parsed.you), next: line(parsed.next) } }, 200);
+      const asks = (Array.isArray(parsed.asks) ? parsed.asks : []).map(line).filter((a: string) => a && a.length <= 90).slice(0, 4);
+      return jsonResponse({ brief: { you: line(parsed.you), next: line(parsed.next), asks } }, 200);
     } catch (err: any) {
       console.error("brief failed:", err?.message);
       return jsonResponse({ error: "Couldn't reach the AI service. Please try again." }, 502);

@@ -87,7 +87,7 @@ repeat them and the app stays consistent.
   your ring or Coach's reminders, breaks no streak and never counts against your week. You can still log it.
 - **Your week** (`weekCardHtml`, `openWeek`): the percent, a bar a day, against last week, then what's **Strongest** and what's **Slipping** or
   **Picking up** (seven days against the seven before; a day still open never counts against you). Tap it for the same Trends as a goal's
-  page, over everything you do. A check-in that counts in two places is one. Nothing is posted from there. A
+  page, over everything you do, and it says so under the title ("Your communities and goals together"). A check-in that counts in two places is one. Nothing is posted from there. A
   community's page has the same week as one slim row (`statsStripHtml`) with your place and streak; a zero is left out.
 - **A check-in is a slim row** wherever you log it (Today, a community's or goal's page): its picture with today's progress drawn around it,
   and **one control on the right that logs it**: a round tick for done / not done (tap again to take it back), a "+ amount" pill for amounts.
@@ -137,16 +137,28 @@ repeat them and the app stays consistent.
   not, and any member can start one. The number on the tab is what you're in or have to answer.
   They run in whole days, so the clock and the counted days always match. One scorer (`contestScore`): points,
   or a check-in's real amount. Winners show in the next round at once for everyone; a tie sends through whoever
-  was drawn first. Calling one off asks twice. A one on one you asked for can be
+  was drawn first. Calling one off asks twice. Before you say yes to a one on one, and on its page and a Teams page after,
+  the terms are spelled out (`matchTermsHtml`): what wins, which days count, what the loser does. Under them, **OK** (closes) and
+  **Log**, which opens the log sheet at the check-in the match is about. A one on one you asked for can be
   cancelled until they answer (`cancel-challenge.sql`), with Undo. A standalone bracket or duel never gets its own colors or emojis.
 - **Trends** (`renderTrends`, on a goal's page, and in a sheet from a community's numbers): one chart and one set of numbers, always
   about the same thing (`trendView`). **Week** (a bar a day), **4 weeks** (a square a day, brighter = more done) or **8 weeks** (a bar a
   week). Tap a day or a week, or slide along the bars, and the big number, the three facts and the list under it become that one's; the
   rest dims. Tap it again (or its ✕) to go back; the arrows go to the one before or after. With nothing tapped, the list has a row per
-  check-in, and tapping one makes everything about just that one, in its own unit, with its goal as a line. A community starts with
+  check-in, one line each, the ones you do most first: three, then "Show all 12" (`TODAY_ROWS`). A day you tap shows what you did and folds the rest
+  ("Show 5 not done"). Tapping a check-in makes everything about just that one, in its own unit, with its goal as a line, and says where it counts. A community starts with
   you, lets you look at one person, and ends with Everyone: how many were in each day, tap for who. Today can lift a week, never
   drag it down. The percent gives part credit for a counter on its way, so a count beside it says "logged", not "done". Never "0 of 0
   days", never a comparison with nothing. Bars on tracks and squares, one color, no line charts.
+- **The look: calm, deep, one light.** Everything is a surface, not an outline: near-black page (`--ground`), cards a step up (`--card`), anything
+  you can press a step above that (`--lift`), with a hair of light on the top edge (`--edge`). Don't draw boxes with borders. **Mint means done, progress, a small link,
+  or the one main button on a screen**, never decoration; other people's bars are grey, so yours is the one you see. A chip you've picked is light with dark words;
+  a bigger choice gets a soft mint ground. One button shape (a pill), one switch, one page title size (2rem), cards 24px round, what's inside them 16px.
+  Sheets, Coach, Alerts, the message at the bottom and the timer's bar are the same dark glass. Use the tokens at the top of the current look in `styles.css`, never a new color.
+- **Places have light.** Today opens on the landscape, lit for the hour (`data-sky`). A community's or goal's page opens on its own planet, in its own
+  color, or its picture (`.world-banner`), and a profile on its cover, all running up behind a clear header that turns to glass once you scroll (`is-scrolled`). The other
+  pages stay plain, so these stay special. Words never sit on a busy part of a picture.
+- **A sheet's title stays put** beside its ✕ while the rest scrolls under it (`.wts-head`). Nothing ever slides behind the ✕.
 - **Every icon answers a tap** with one small move of its own, like the crossed swords: the bell swings, + turns, the sun rises
   (`playIcon`; a new icon needs a `data-ic` name, and `svgIcon` adds it).
 - **Motion** is short and the same everywhere: a screen rises in, the switch's pill slides, rings move on from where they
@@ -158,6 +170,8 @@ repeat them and the app stays consistent.
   words and it sets up the check-ins at once, then asks the two or three questions whose answers would change
   them, one at a time, with answers to tap ("You pick" skips). Two rounds of questions at most, always a way
   past them, and you always end on the same check page. Nothing is made until you press Create.
+  When AI can't help you get a starter to change by hand, and the page says so, why, and offers **Try again** (`starterNoteHtml`).
+  Never pass a starter off as AI's work.
 - **A check-in can ask for proof** (`checkinProof`): **Tap it in** (you log it), **Timer** (only time between Start
   and Stop in the app counts) or **Watch or band** (only a tracker's number counts, unless "People can type it
   in too" is on). The database holds everyone to it (`checked-checkins.sql`), so never add a way to type one in.
@@ -190,6 +204,14 @@ repeat them and the app stays consistent.
   so it shows). In a community of more than 20 people (`BIG_COMMUNITY`), only friends and people you follow. Nothing from anyone you
   blocked or a community you left. Discover = public shared posts from accounts you don't follow (ranking unchanged). (Onboarding
   suggestions fall back to popular when nothing matches; Discover stays strict.)
+- **The box at the top of Feed asks something worth answering** (`renderFeedAsk`, `feedAsks`), about what you've really done: your best in a month, a
+  first, one you came back to, how far you are ("Lifting, 40 min. How did it go?", "Add today's progress to your feed?"). Another line each time you open
+  Feed, never the same twice in a row. Tap it: the check-ins it's about are already on the post and its question is what the empty box says; nothing is
+  typed for you. What you've posted isn't asked about again. The app writes the lines; AI words better ones in the same call as the brief (`asks`),
+  shown only while they're still true. Nothing medical is ever named, and AI is told nothing about anybody else.
+- **A post is like telling someone, not a form** (`renderFeedPost`): who, what they said, the photo, what they did, then the heart. It sits on the page itself with a
+  hairline between two: no box, no colored bar, no name said twice. A few words on their own are said bigger. What they did is a small pill each (`feedDidHtml`),
+  four, then "3 more"; for a day in a community, one ring and "All 3 done" first. No rows of green ticks there, and no points.
 - **Nothing shows twice in For you.** The same post in several of your communities is one card that names them. Posted to a community and to friends:
   if you can see both, only the friends one shows. A community post says where it's from, "in Dawn Patrol · 24m ago"; the name opens
   it, and the person is a separate button (`feedHeadHtml`, never a button inside a button). Its likes and comments are the same ones as in Activity.
@@ -212,7 +234,7 @@ repeat them and the app stays consistent.
   their Feed"), which says **Anyone** on a public account, because that's the truth (`feedRow`). It's on your profile too. The button, the ticks
   and the message box say the same: "Post to Dawn Patrol", "Post to friends", "Post to everyone" (`feedWho`), never "Post to feed". With a check-in,
   the only communities offered are the ones it counts in, and they start on; friends start off. Never offer unrelated communities. Words with
-  no check-in: you pick. From the Feed's box: friends, and **Add progress** puts something you did on the post: what you logged
+  no check-in: you pick. From the Feed's box: friends, with what it asked about already on, and **Add progress** puts something else you did on the post: what you logged
   today, or something new, which is logged when you post. Coach's "Log &
   post" opens this same page. Photos and words live on the post, never on the check-in: a public community's
   check-ins can be read on profiles.
@@ -227,6 +249,8 @@ repeat them and the app stays consistent.
   fork is removed — do not bring it back.** To re-test, reset `onboarding_completed`.
 - **Errors in plain words.** People read what didn't happen and what to do, never the database's own text;
   that goes to the console (`communityDbError`, and a last check in `showToast`).
+- **A page that only half loads** (a file never arrived) loads itself once more, then says nothing will save and offers Reload
+  (`halfLoaded`). It must never look fine and quietly save nothing.
 - **Removed on purpose:** default daily target (targets are per check-in), dashboard modules and charts,
   sidebar widgets, tile sizes.
 

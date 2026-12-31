@@ -65,7 +65,8 @@ Do it once at desktop width and once at ~390px (phone).
 ## Create and edit
 - [ ] Say what you want with Friends chosen → it sets up check-ins and asks up to three questions, one at a time. Tap, type or "You pick". After the last one the check-ins change to fit. Check it over → Create.
 - [ ] In the talk and on the check page, "make it easier" changes only that. Back from the check page returns to the talk. Leave halfway → Create shows the unfinished draft, and it opens at the same question.
-- [ ] No AI (signed out, offline, or today's limit reached): a starter to change by hand, with the reason.
+- [ ] No AI (signed out, offline, or today's limit reached): a starter to change by hand. The page says "AI didn't set this one up", why, and **Try again** asks once more (keeping anything you changed).
+- [ ] Block `signals.js` in the browser's network tools and open the app: it reloads once by itself, then says nothing will save, with **Reload**.
 - [ ] A check-in you count → "How does it count?": Tap it in, Timer, or Watch or band.
 - [ ] Communities → "+ New" → who's in → "Start blank" → name + one check-in → Create opens it.
 - [ ] Editing a community changes its name, description and who can join, **and it survives a reload**.
@@ -83,6 +84,9 @@ Do it once at desktop width and once at ~390px (phone).
 - [ ] For you includes posts from friends you don't follow, right after a fresh load.
 - [ ] Discover tab loads with public shared posts (may be empty if none, that's expected). A community-only post never shows there.
 - [ ] The box at the top opens the post page with friends already chosen; the button says "Post to friends" ("Post to everyone" on a public account). A post with only words shows under Posts on your profile.
+- [ ] The box asks about your own day and says something else each time you open Feed. Log something, open Feed a few times → it names it or offers to add today's progress; tap it → that check-in is on the post and the question is in the empty box. Post it → it stops asking about it. It never names anything medical.
+- [ ] Posts sit on the page (no boxes): name, words, photo, what they did as small pills, then the heart. A few words on their own are bigger. More than five check-ins → four and "3 more", which opens the rest. An older post with a progress card shows a ring and "All 3 done". Same in the pop-up from a profile or Alerts.
+- [ ] An empty Feed: one line and two buttons with space between them, no dashed box.
 - [ ] Add progress there: pick something from today or type something new → it shows on the post, and the new one is logged once.
 - [ ] Tapping a post author opens their profile.
 
@@ -105,6 +109,8 @@ Do it once at desktop width and once at ~390px (phone).
 - [ ] A community with more than eight check-ins: Show all → "Find a check-in" narrows the list, and logging from there works.
 - [ ] Search finds your own check-ins too, and Log there opens the log sheet.
 - [ ] Trends on a goal's page, and from Your week on Today or the numbers on a community: tap a day and the percent, the facts and the list are that day's (same count as the list under it); tap it again for the whole week. Slide along the bars; use the arrows; switch Week, 4 weeks, 8 weeks. Tap a check-in for just that one, then All check-ins. In a community, pick someone else, and tap a day under Everyone for who was in. A new goal says "Day one".
+- [ ] The same sheet with many check-ins: it says what it covers under the title; the list is three rows and "Show all"; a tapped day lists what you did, then "Show 5 not done"; a tapped check-in says "Counts in…". Scroll it: the title and ✕ stay, and nothing shows through them. The same in the log sheet.
+- [ ] A one on one you're asked for shows the terms before you accept; its page, and a Teams page, list **To win**, **Days** and **Loser** (left out when there's none), with **OK** and **Log** side by side. OK closes it. Log opens the log sheet at the check-in the match is about, and the score changes at once.
 - [ ] Compete (the community's tab, and the crossed swords at the top of Communities; Back returns): start a tournament, look at your match, each round and the whole bracket; start teams (shuffle, I'll pick, captains pick); challenge one person and accept from the other account; call one off (asks twice).
 - [ ] Ask someone for a one on one → Compete shows "Waiting for …" with **Cancel request**. It goes away for both of you, and Undo sends it again. If they answered first it says so. (Needs `cancel-challenge.sql`.)
 - [ ] Activity shows logs per person per day + the message box; Settings has a working Leave (member) / Delete (owner).
@@ -116,7 +122,16 @@ Do it once at desktop width and once at ~390px (phone).
 ## Mobile (~390px) — overflow has bitten us repeatedly
 - [ ] No element runs off the left/right edge (also check ~320px).
 - [ ] The notification dropdown stays within the viewport (text not cut off).
-- [ ] Bottom nav + top-right cluster fit without overlap.
+- [ ] Bottom nav + top-right cluster fit without overlap, and no tab's name is cut off (375, 360 and 320px too).
+
+## The look
+- [ ] Today: the landscape sits behind the greeting and the first card, lit for the time of day, and every word on it reads easily. The header is clear at the top and turns to glass once you scroll.
+- [ ] A community's page and a goal's page open on their own planet in their own color (or their picture), up behind the header; a profile opens on its cover. On desktop the sides fade out, with no hard edge.
+- [ ] Mint only on what's done, on progress, on small links, and on the one main button. In a race or a ranking your bar is mint and the others are grey.
+- [ ] Buttons, switches and chips look the same on every screen: pills; a picked chip is light with dark words. No outlined boxes.
+- [ ] Sheets, Coach, Alerts, the message after you log and the timer's bar are the same dark glass, and you can read them over a bright photo.
+- [ ] Edit profile on a phone: Cancel and Save sit where the tabs were, with no tab showing around them.
+- [ ] With "Reduce motion" on, nothing slides, glows or bounces, and everything still works.
 
 ## Regressions to watch
 - [ ] No feed card is leaking the Today markup.

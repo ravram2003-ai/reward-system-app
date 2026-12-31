@@ -371,7 +371,21 @@
 
   document.addEventListener("DOMContentLoaded", init);
 
+  // A file that never arrived (a dropped connection) leaves a page that looks fine and saves nothing.
+  // So the page loads itself once more, and if that doesn't help it says so.
+  function halfLoaded() {
+    const half = ["PointwellSignals", "PointwellWearables", "PointwellInsight"].some((part) => !window[part]);
+    try {
+      const again = half && !sessionStorage.getItem("pointwell-reloaded");
+      if (half) sessionStorage.setItem("pointwell-reloaded", "1"); else sessionStorage.removeItem("pointwell-reloaded");
+      if (again) { window.location.reload(); return true; }
+    } catch (e) { /* no storage: just say so */ }
+    if (half) setTimeout(() => showToast("Part of Pointwell didn’t load, so nothing here will save.", { label: "Reload", stay: 36e5, onClick: () => window.location.reload() }), 0);
+    return false;
+  }
+
   function init() {
+    if (halfLoaded()) return;
     resetSavedBuildSubpage();
     state.profileListMode = null; // transient view state — never restore a stale followers/following list
     // A cold start always opens on Worlds (the home screen), whatever view was saved last.
@@ -414,6 +428,10 @@
 
   let headerHeightRaf = 0;
   function startHeaderHeightWatcher() {
+    // The header is clear at the top of a page, so its art shows through, and turns to glass once you scroll.
+    const scrolled = () => document.body.classList.toggle("is-scrolled", window.scrollY > 6);
+    window.addEventListener("scroll", scrolled, { passive: true });
+    scrolled();
     const measureChrome = () => {
       syncHeaderHeight();
       syncNavHighlightPosition(true);
@@ -1984,7 +2002,7 @@
       .sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
     const showMarkAll = notifs.some((n) => !n.read);
 
-    let html = `<div class="notif-head"><strong>Notifications</strong>${showMarkAll ? `<button class="ghost-button small" type="button" data-notif-mark-all>Mark all read</button>` : ""}</div>`;
+    let html = `<div class="notif-head"><strong>Alerts</strong>${showMarkAll ? `<button class="ghost-button small" type="button" data-notif-mark-all>Mark all read</button>` : ""}</div>`;
     const sections = [];
 
     // Incoming challenges (Accept/Decline) — surfaced here so the opponent sees a sent challenge.
@@ -2869,6 +2887,7 @@
       "feedView",
       "feedTabs",
       "feedPromptAvatar",
+      "feedAsk",
       "searchView",
       "dashboardTitle",
       "todayDate",
@@ -3096,9 +3115,9 @@
       });
     });
 
-    document.getElementById("feedNewPost").addEventListener("click", () => openPostComposer({ feed: true }));
+    document.getElementById("feedNewPost").addEventListener("click", postFromFeed);
     document.getElementById("feedNewPhoto").addEventListener("click", () => {
-      openPostComposer({ feed: true });
+      postFromFeed();
       els.postComposerPhotoInput.click();   // same tap, so the phone lets the picker open
     });
     els.communityMembersList.addEventListener("click", onPeopleClick);
@@ -3378,6 +3397,7 @@
     syncNavHistory();
     renderActiveView();
     const view = state.activeView;
+    if (view !== "feed") feedAskNow = null;   // it asks something else next time
     if (["dashboard", "add-entry", "customize-top-card", "customize-charts"].includes(view)) renderDashboard();
     // Background refreshes must not erase the caret or keyboard mid-entry.
     if (view !== "post-composer" || !els.postComposerMount.contains(document.activeElement)) renderPostComposer();
@@ -3688,6 +3708,7 @@
     postComposer.shown = options.shown || [];
     postComposer.had = options.had || postComposer.shown;
     postComposer.day = options.day || null;
+    postComposer.ask = options.ask || "";
     // From a community's or goal's own page, its check-ins are the ones you came for.
     if (state.activeView === "community-detail") postComposer.from = state.worldDetailType === "personal" ? "personal:" + state.detailSystemId : "community:" + state.selectedCommunityId;
     // Friends (or anyone) start off, unless that's what you came for: the Feed's own box, your profile,
@@ -4263,7 +4284,7 @@
         ${what}
         ${pc.postOnly ? "" : `<div class="td-cap pc-post"><h3>Make it a post</h3><span>Optional</span></div>`}
         <div class="pc-write">
-          <textarea data-pc-caption rows="${pc.postOnly ? 4 : 2}" maxlength="${POST_CAPTION_MAX}" aria-label="Say something" placeholder="${pc.postOnly && !pc.shown.length ? "How’s it going?" : "Say how it went"}">${escapeHtml(pc.caption)}</textarea>
+          <textarea data-pc-caption rows="${pc.postOnly ? 4 : 2}" maxlength="${POST_CAPTION_MAX}" aria-label="Say something" placeholder="${escapeHtml(pc.ask || (pc.postOnly && !pc.shown.length ? "How’s it going?" : "Say how it went"))}">${escapeHtml(pc.caption)}</textarea>
           ${pc.previewUrl || pc.photoPath
             ? `<div class="pc-photo has-photo">${pc.previewUrl ? `<img src="${escapeHtml(pc.previewUrl)}" alt="Photo to attach">` : `<div class="ig-photo" data-entry-photo="${escapeHtml(pc.photoPath)}" role="img" aria-label="Photo to attach"><img alt=""></div>`}<button type="button" class="pc-photo-remove" data-pc-photo-remove aria-label="Remove photo">${svgIcon("x", "icon-sm")}</button></div>`
             : `<button type="button" class="pc-photo-add" data-pc-photo>${svgIcon("image", "")}Add a photo</button>`}
@@ -6519,7 +6540,7 @@
     const r = await window.PointwellSignals.writeBrief(facts);
     briefBusy = false;
     if ((state.account && state.account.userId) !== account) return;   // signed out meanwhile
-    if (!r.error) state.brief = { ...state.brief, key, you: r.you, youKey: JSON.stringify(facts.you), next: r.next, nextKey: JSON.stringify(facts.next) };
+    if (!r.error) state.brief = { ...state.brief, key, you: r.you, youKey: JSON.stringify(facts.you), next: r.next, nextKey: JSON.stringify(facts.next), asks: r.asks, askKey: JSON.stringify(facts.ask) };
     saveState();
     if (!r.error && state.activeView === "dashboard") renderWorldGrid();
   }
@@ -6547,16 +6568,16 @@
     const ai = briefToday(), facts = { you: { today: { did: now.map((x) => checkinFull(x.rule, x.value) ? didText(x.rule, x.value) : `${soFar(x)} so far`).slice(0, 5), count: now.length, left: sum.left }, yesterday: { did: names(past.did), count: past.did.length, place: past.place }, streak: run }, next: nextFacts(next) };
     const line = sum.total && ai.youKey === JSON.stringify(facts.you) && briefAiHtml(ai.you) || escapeHtml(about);
     let others = "";
-    if (groups.length && people.length < 2) others = `<p class="br-others">Just you so far. It’s better with a friend.</p><button type="button" class="br-post" data-world-invite="${escapeHtml(worldTileKey(groups[0]))}">${svgIcon("users", "icon-sm")}Invite to ${escapeHtml(groups[0].name)}</button>`;
+    if (groups.length && people.length < 2) others = `<div class="br-card"><p class="br-others">Just you so far. It’s better with a friend.</p><button type="button" class="br-post" data-world-invite="${escapeHtml(worldTileKey(groups[0]))}">${svgIcon("users", "icon-sm")}Invite to ${escapeHtml(groups[0].name)}</button></div>`;
     else if (groups.length) {
       const inNow = people.filter((p) => p.active).length, news = todaysNews(people);
       others = `${raceHtml(race)}
-          <div class="br-cap"><h3>Who’s in today</h3><button type="button" class="td-new" data-td-people aria-label="${inNow} of ${people.length} in today. See everyone">${inNow} of ${people.length}${svgIcon("chevron-right", "icon-sm")}</button></div>
-          ${news.length ? `<ul class="nws">${news.slice(0, 3).map(newsHtml).join("")}</ul>` : quietHtml(past, people.some((p) => p.isMe && p.active))}`;
+          <div class="br-card"><div class="br-cap"><h3>Who’s in today</h3><button type="button" class="td-new" data-td-people aria-label="${inNow} of ${people.length} in today. See everyone">${inNow} of ${people.length}${svgIcon("chevron-right", "icon-sm")}</button></div>
+          ${news.length ? `<ul class="nws">${news.slice(0, 3).map(newsHtml).join("")}</ul>` : quietHtml(past, people.some((p) => p.isMe && p.active))}</div>`;
     }
     // Not until everything has loaded and settled, so the hour's one call isn't spent on half of it.
     clearTimeout(briefTimer);
-    briefTimer = setTimeout(() => wordBrief(facts), 2500);
+    briefTimer = setTimeout(() => wordBrief({ ...facts, ask: feedFacts() }), 2500);
     let best = null;
     tiles.forEach((t) => {
       const system = t.type === "personal" && (state.systems || []).find((x) => x.id === t.id);
@@ -7003,6 +7024,7 @@
     const first = String(state.profile?.name || "").trim().split(/\s+/)[0];
     els.dashboardTitle.textContent = `Good ${hour < 12 ? "morning" : hour < 18 ? "afternoon" : "evening"}${first ? `, ${first}` : ""}`;
     els.todayDate.textContent = `${formatWeekday(todayIso)}, ${formatDate(todayIso)}`;
+    mount.closest(".view").dataset.sky = hour < 5 || hour > 20 ? "night" : hour < 11 ? "morning" : hour < 17 ? "day" : "evening";
     // One calculation per render feeds the brief, the picks and your week, so they always agree.
     const all = countedTiles(), shown = everyTile(all), loading = communitiesLoading();
     const sum = todaySum(shown), tucked = sum.total ? 0 : todaySum(all).total;   // nothing to do here, only because it's all hidden
@@ -8108,11 +8130,12 @@
     if (state.createChat !== chat) { showCreateChat(); return; }   // started over, or created it, meanwhile
     if (res.error) {
       const reason = res.error.message || "The AI can’t be reached right now.";
-      if (!before) { showToast(`${reason} Here’s a starter you can change.`); openStarterDraft(chat.turns[0].text); return; }
+      if (!before) { openStarterDraft(chat.turns[0].text, reason); return; }
       chat.note = `${reason} Nothing was changed.`;
       chat.turns.push({ role: "ai", text: chat.note, failed: true });
     } else {
       const { say, questions, build } = res.data;
+      delete chat.missed;
       createWho = CREATE_WHO.some((w) => w.id === build.who) ? build.who : createWho;
       state.aiDraftSystem = buildToDraft(build, before, sent);
       chat.note = say || "Done.";
@@ -8125,11 +8148,29 @@
   }
 
   // No AI (signed out, offline, or today's limit is used up): a ready-made set to change by hand.
-  function openStarterDraft(text) {
+  // The page says that's what it is, why, and lets you ask again.
+  function openStarterDraft(text, why) {
     const system = createMockAiDraftSystem({ ...blankDraftInputs(), goals: text }, blankAiAdjustments());
-    state.createChat = null;
+    state.aiDraftSystem = system;
+    state.createChat = { ...newCreateChat(false), missed: { text, why: why || "", was: draftFingerprint(system) } };
     if (state.activeView === "systems") openDraft(system);
-    else { state.aiDraftSystem = system; saveState(); }   // walked away: kept as the unfinished draft
+    else saveState();   // walked away: kept as the unfinished draft
+  }
+  const draftFingerprint = (draft) => JSON.stringify([draft.title, draft.rules.map(ruleToCheckin)]);
+
+  function starterNoteHtml() {
+    const missed = state.createChat?.missed, account = state.account?.userId;
+    if (!missed || aiGenerating) return "";
+    const why = missed.why || (account ? "Part of Pointwell didn’t load." : "Sign in and AI can do it for you.");
+    return `<div class="cr-starter" role="status"><span><strong>AI didn’t set this one up</strong><small>${escapeHtml(why)} This is a starter you can change.</small></span>${signalsReady() ? `<button type="button" data-draft-retry>Try again</button>` : account ? `<button type="button" data-draft-reload>Reload</button>` : ""}</div>`;
+  }
+  // Ask again: from the start, or, once you've changed the starter, from what you have now.
+  function retryCreate() {
+    const { missed } = state.createChat;
+    const changed = missed.was !== draftFingerprint(state.aiDraftSystem);
+    state.createChat = { ...newCreateChat(!changed), missed };
+    if (!changed) { state.aiDraftSystem = null; state.buildMode = "home"; }
+    answerCreate(missed.text);
   }
 
   // ── The draft, in the words create-chat uses, and back ──
@@ -8309,6 +8350,7 @@
     const face = edit && currentMediaWorld();
     const flip = (key, label, note, on) => `<label class="pf-switch"><span><strong>${label}</strong><small>${note}</small></span><input type="checkbox" role="switch" data-draft-flip="${key}"${on ? " checked" : ""}></label>`;
     els.buildDraftEditor.innerHTML = `${createHeadHtml(edit ? (community ? "Community settings" : "Edit goal") : "Check it over")}
+      ${edit ? "" : starterNoteHtml()}
       ${face ? `<div class="cr-face">${worldFaceHtml(face)}<button type="button" data-draft-picture>${svgIcon("camera", "icon-sm")}${face.iconPath ? "Change picture" : "Add a picture"}</button></div>` : ""}
       <label class="cr-field"><h3>Name</h3><input id="draftName" type="text" maxlength="60" value="${escapeHtml(draft.title || "")}" placeholder="Morning runs"></label>
       ${community ? `<label class="cr-field"><h3>What’s it about?</h3><textarea id="draftAbout" rows="2" maxlength="280" placeholder="Early risers who keep each other honest">${escapeHtml(draft.description || "")}</textarea></label>` : ""}
@@ -8330,7 +8372,9 @@
     const q = (selector) => event.target.closest(selector);
     const draft = state.aiDraftSystem;
     let hit;
-    if (q("[data-create-back]")) {
+    if (q("[data-draft-retry]")) retryCreate();
+    else if (q("[data-draft-reload]")) window.location.reload();
+    else if (q("[data-create-back]")) {
       if (state.buildMode === "ai" && draft && draft.edit) leaveEdit();
       else if (state.buildMode === "ai") { state.buildMode = "home"; saveState(); renderSystems(); window.scrollTo(0, 0); }
       else { state.activeView = createFrom; saveState(); render(); window.scrollTo(0, 0); }
@@ -9050,7 +9094,7 @@
       const lower = item.toLowerCase();
       const timeMatch = lower.match(/(\d+(?:\.\d+)?)\s*(hours?|hrs?|minutes?|mins?)/);
       const countMatch = lower.match(/(\d+)/);
-      const label = capitalize(item.replace(/\s+/g, " ").slice(0, 48));
+      const label = capitalize(plainGoal(item).replace(/\s+/g, " ").slice(0, 48));
       if (timeMatch) {
         const isHours = /hour|hr/.test(timeMatch[2]);
         rules.push(aiMakeRule({ label, category: ctx.category, unit: isHours ? "hours" : "minutes", style: "goal", goal: numberOrDefault(timeMatch[1], isHours ? 1 : 30), points: 1, inputMethod: "slider" }, ctx));
@@ -9073,13 +9117,15 @@
     });
   }
 
+  // "I want to eat less" is about "eat less".
+  function plainGoal(text) {
+    return String(text || "").trim().replace(/^(?:(?:i|we)(?:\s+(?:want|need|would like)|['’]d like)|(?:please\s+)?help\s+(?:me|us))(?:\s+to)?\s+/i, "");
+  }
+
   function aiSystemName(primary, inputs) {
     if (primary) return primary.name;
-    const goalText = String(inputs.goals || inputs.rewards || "").replace(/^i\s+(want|need|would like)\s+to\s+/i, "").trim();
-    if (goalText) {
-      const words = goalText.split(/\s+/).slice(0, 4).join(" ");
-      return `${capitalize(words)} Plan`;
-    }
+    const goalText = plainGoal(inputs.goals || inputs.rewards);
+    if (goalText) return capitalize(goalText.split(/\s+/).slice(0, 4).join(" "));
     return `${capitalize(inputs.strictness || "balanced")} reward plan`;
   }
 
@@ -9406,7 +9452,106 @@
     return state.feedTab === "discover" ? "discover" : "friends";
   }
 
+  /* ── The box at the top of Feed ───────────────────────────────────────────────────────────
+     It asks something worth answering, about what you've really done: your best in a month, a first,
+     one you came back to, today so far. Another line each time you open Feed. Tap it and the post page
+     opens with those check-ins already on it. The lines are written here; AI words better ones along
+     with the brief (no extra call), and those only show while they're still true. */
+  let feedAskNow = null;   // { key, say, shown }, for as long as you stay on Feed
+  // Nothing medical is ever brought up.
+  const isMedical = (p) => ruleIconKey(p.label) === "pill" || /^(dose|mg|mcg|iu|pill|tablet|capsule|injection)s?$/i.test(String(p.unit || "").trim());
+
+  // How much of each check-in you did on each day before today, once however many places count it.
+  function pastAmounts() {
+    const same = sameCheckins(), sums = new Map(), days = new Map();
+    (state.systems || []).forEach((s) => (s.rules || []).forEach((r) => same.set(`${s.id}|${r.id}`, ruleActivityKey(r))));
+    const add = (place, e) => {
+      const id = same.get(`${place}|${e.ruleId}`), day = entryDateKey(e), amount = Number(e.amount);
+      if (!id || !(amount > 0) || day >= todayIso) return;
+      const key = `${id}|${day}|${place}`, sum = (sums.get(key) || 0) + amount;
+      sums.set(key, sum);
+      const mine = days.get(id) || new Map();
+      days.set(id, mine.set(day, Math.max(mine.get(day) || 0, sum)));
+    };
+    (state.communityEntries || []).forEach((e) => { if (e.userId === "me") add(e.communityId, e); });
+    (state.quickEntries || []).forEach((e) => add(e.systemId, e));
+    return days;
+  }
+  // Today's check-ins that aren't on a post of yours yet, and what's special about each.
+  function feedToday() {
+    const mine = (myProfilePostItems || []).filter((p) => p.when && localDateKey(new Date(p.when)) === todayIso);
+    const told = new Set(mine.flatMap((p) => (p.entry.activity || []).map((a) => a.label))), past = pastAmounts(), month = offsetDate(-30);
+    const did = todaysProgress().filter((p) => !told.has(p.label) && !isMedical(p)).map((p) => {
+      const days = [...(past.get(p.key) || [])], last = days.reduce((max, [day]) => day > max ? day : max, ""), lately = days.filter(([day]) => day >= month);
+      const amount = p.done ? "" : wtAmount(p.amount, p), full = !(numberOrDefault(p.target, 0) > p.amount);
+      // More is better for a run or a book, not for everything you can count.
+      const best = !p.done && /^(move|mind)$/.test(CHECKIN_FAMILY[ruleIconKey(p.label)] || "") && lately.length > 3 && lately.every(([, n]) => n < p.amount);
+      return { p, full, what: !amount ? p.label : amount.toLowerCase().includes(p.label.toLowerCase()) ? amount : `${p.label}, ${amount}`,
+        note: best ? "best" : !last ? "first" : last < offsetDate(-13) ? `since ${trendDayName(last).replace(/^\w+, /, "")}` : "" };
+    });
+    return { did, posted: mine.length > 0 };
+  }
+  // The same facts for the lines here and for AI, which is told nothing about anybody else.
+  function feedFacts({ did, posted } = feedToday()) {
+    const run = yesterdayFacts(briefTiles()).streak + (did.length ? 1 : 0), next = nextNow?.list.find((c) => !isMedical(c.rule));
+    return { did: did.slice(0, 5).map((d) => ({ what: d.what + (d.full ? "" : " so far"), note: d.note })), count: did.length, streak: run, posted,
+      part: dayPart(new Date().getHours()), day: new Date().toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" }), next: did.length || !next ? "" : checkinName(next.rule) };
+  }
+  function feedAsks({ did, posted }, facts) {
+    const all = did.map((d) => d.p), names = did.map((d) => d.p.label), done = did.filter((d) => d.full).length, lines = [], part = facts.part;
+    const add = (shown, ...says) => says.forEach((say) => lines.push({ say, shown }));
+    did.forEach(({ p, what, note }) => {
+      if (note === "best") add([p], `${what}. Your best in a month. How did you do it?`);
+      else if (note === "first") add([p], `First time logging ${p.label}. How was it?`);
+      else if (note) add([p], `${p.label}, for the first time ${note}. How did it feel?`);
+    });
+    if (/December 31$/.test(facts.day)) add([], "Last day of the year. What are you proud of?");
+    if (/January 1$/.test(facts.day)) add([], "First day of the year. What are you starting?");
+    if (did.length === 1) {
+      const { p, what, full } = did[0];
+      if (full) add(all, `${what}. How did it go?`, `Add ${p.label} to your feed?`, `${what}. What helped today?`);
+      else add(all, `${what} so far. How’s it going?`, "Add your progress so far?");
+    } else if (did.length) {
+      add(all, "Add today’s progress to your feed?", `${someOf(names, 2)} today. How did it go?`);
+      if (done > 1) add(all, `${done} done today. Which one was the hardest?`, `${done} done today. What helped?`);
+      did.slice(0, 3).filter((d) => d.full).forEach(({ p, what }) => add([p], `${what}. How did it go?`));
+      add(all, "What would you tell a friend about today?");
+    }
+    if (did.length && facts.streak > 2) add(all, `${facts.streak} days in a row. What keeps you coming back?`);
+    if (!did.length && /^Sunday/.test(facts.day) && part === 2) add([], "How did your week go?");
+    if (!did.length && posted) add([], "Anything to add to today?", "What’s next for you?", "What was the best part so far?");
+    else if (!did.length) {
+      if (/^Monday/.test(facts.day) && part < 2) add([], "New week. What are you going after?");
+      if (facts.next && part < 2) add([], `${facts.next} today? Tell people you’re going for it.`);
+      if (facts.streak > 2) add([], `${facts.streak} days in a row so far. What keeps you coming back?`);
+      add([], ...[["What’s the plan for today?", "What are you starting with?", "What would make today a good one?"], ["How’s today going?", "What are you working on?", "What’s been the best part so far?"], ["How did today go?", "What was the best part of today?", "What are you doing tomorrow?"]][part]);
+    }
+    return lines;
+  }
+  function renderFeedAsk() {
+    if (communitiesLoading()) { if (!feedAskNow) els.feedAsk.textContent = "How’s today going?"; return; }
+    const today = feedToday(), key = JSON.stringify([today.did.map((d) => [d.p.key, d.p.amount]), today.posted, dayPart(new Date().getHours())]);
+    if (feedAskNow?.key !== key) {
+      const facts = feedFacts(today), ai = briefToday(), said = state.feedSaid || [];
+      const worded = ai.askKey === JSON.stringify(facts) ? (ai.asks || []).filter(briefAiHtml).map((say) => ({ say, shown: today.did.map((d) => d.p) })) : [];
+      // The first one you haven't just seen, else the one you saw longest ago.
+      const pick = worded.concat(feedAsks(today, facts)).map((a, i) => ({ ...a, at: said.lastIndexOf(a.say), i })).sort((a, b) => a.at - b.at || a.i - b.i)[0];
+      feedAskNow = { key, say: pick.say, shown: pick.shown };
+      state.feedSaid = said.filter((say) => say !== pick.say).concat(pick.say).slice(-12);
+      saveState();
+    }
+    if (els.feedAsk.textContent === feedAskNow.say) return;
+    els.feedAsk.textContent = feedAskNow.say;
+    els.feedAsk.classList.remove("is-new"); void els.feedAsk.offsetWidth; els.feedAsk.classList.add("is-new");
+  }
+  // What it asked comes with you: its check-ins are on the post, and its question is in the box you type in.
+  function postFromFeed() {
+    const { say = "", shown = [] } = feedAskNow || {}, ask = say.match(/[^.?!]+\?$/)?.[0].trim() || "";
+    openPostComposer({ feed: true, shown, ask: /^Add /.test(ask) ? "" : ask });
+  }
+
   function renderFeed() {
+    renderFeedAsk();
     renderFeedTabs();
     renderActiveFeed();
   }
@@ -9742,17 +9887,17 @@
 
   // The top of a card: who it is (tap for their profile), then where it was posted (tap for the
   // community) and when. Two buttons that share the space, never one inside the other.
-  function feedHeadHtml(item, nameHtml, from = "") {
+  function feedHeadHtml(item, nameHtml, from = []) {
     const rel = window.PointwellSignals?.formatRelativeTime?.(item.when, Date.now()) || "";
     const when = escapeHtml(!rel || rel === "just now" ? rel : rel + " ago");
     const names = (item.places || (item.community ? [item.community] : [])).map((c) => state.communities.some((mine) => mine.id === c.id)
       ? `<button type="button" class="ig-world-link" data-feed-community="${escapeHtml(String(c.id))}">${escapeHtml(c.name)}</button>` : `<span class="ig-world-from">${escapeHtml(c.name)}</span>`);
-    const where = names.length ? "in " + (names.length > 1 ? names.slice(0, -1).join(", ") + " and " : "") + names[names.length - 1] : from;
+    const where = names.length ? "in " + (names.length > 1 ? names.slice(0, -1).join(", ") + " and " : "") + names[names.length - 1] : "";
     const authorId = String(item.member.userId || ""), tap = item.entry.userId !== "me" && authorId && authorId !== "me";
     const who = renderAvatar({ className: "member-avatar", name: item.member.name, color: item.member.color || "#355d91", avatarUrl: item.member.avatarUrl }) + nameHtml;
     return `<div class="ig-who">
           ${tap ? `<button class="ig-author" type="button" data-feed-author="${escapeHtml(authorId)}" aria-label="View ${escapeHtml(item.member.name || "Member")}'s profile">${who}</button>` : `<div class="ig-author ig-author-static">${who}</div>`}
-          <span class="ig-head-sub">${[where, when].filter(Boolean).map((x) => `<span>${x}</span>`).join("")}</span>
+          <span class="ig-head-sub">${(where ? [where, when] : from.slice(0, 1).concat(when, from.slice(1))).filter(Boolean).map((x) => `<span>${x}</span>`).join("")}</span>
         </div>`;
   }
 
@@ -9807,13 +9952,10 @@
     const isMe = entry.userId === "me";
     const isDiscover = !!item.discover;
     const name = escapeHtml(item.member.name || "Member");
-    // Community-entry cards compute points from the rule; a unified POST carries its per-target
-    // rollup in item.points (no single rule). Profile/legacy posts have neither → 0.
-    const points = item.rule ? scoring.calculateRule(item.rule, entry.amount).totalPoints : (numberOrDefault(item.points, 0));
     // A post SHARED from a world carries its stat-card snapshot in `activity` (kind 'statcard').
     const feedActs = (entry.kind === "post" && Array.isArray(entry.activity)) ? entry.activity : [];
     const statCard = feedActs.find((a) => a && a.kind === "statcard" && a.world) || null;   // no world = only carries the check-ins
-    const fromWorld = statCard ? `<span class="ig-world-from">from ${escapeHtml(String(statCard.world))}</span>` : "";
+    const from = [statCard && `<span class="ig-world-from">from ${escapeHtml(String(statCard.world))}</span>`, isDiscover && escapeHtml(item.discover.reason || "")].filter(Boolean);
     const goal = item.rule ? goalAmountForRule(item.rule) : 0;
     const milestone = goal > 0 && numberOrDefault(entry.amount, 0) >= goal;
     // A post upgraded from a wearable sync keeps a small "via Fitbit" badge.
@@ -9829,20 +9971,12 @@
     // metric) renders COMPACT (a one-line "logged X" card), NOT a big media/gradient block. A real
     // caption → the style-B medium card; a photo → full media.
     const isLoggedOnly = !photoPath && !message;
-    const metricText = isLoggedOnly ? entryMetricText(entry, item.rule) : "";
+
     // Multi-photo marker (dormant until posts carry >1 photo).
     const carousel = Number(entry.photo_count) > 1 ? `<span class="ig-carousel" aria-hidden="true">⧉</span>` : "";
-    // Media (non-compact only): a photo, or the style-B caption card with a thin accent bar.
-    let mediaHtml = "";
-    if (photoPath) {
-      mediaHtml = `<div class="ig-photo" data-entry-photo="${escapeHtml(photoPath)}" role="img" aria-label="Post photo"><img alt="" loading="lazy">${carousel}</div>`;
-    } else if (statCard) {
-      mediaHtml = `<div class="ig-statcard">${renderShareStatCard(statCard)}</div>`;   // drawn from the snapshot, never an image
-    } else if (message) {
-      const tileColor = dayScheduleColor(entry.ruleId || entry.communityId || entryId);
-      // Style B: caption with a thin vertical accent bar (bright → darker same hue), auto-height.
-      mediaHtml = `<div class="ig-textbody"><span class="ig-textbody-accent" style="background:linear-gradient(180deg, ${tileColor}, ${shadeHex(tileColor, 0.5)})" aria-hidden="true"></span><p>${escapeHtml(message)}</p></div>`;
-    }
+    // Like telling someone: what you say, then the photo, then what you did. A few words on their own are said bigger.
+    const wordsHtml = message ? `<p class="ig-words${!photoPath && message.length <= 80 && !/\n/.test(message) ? " is-big" : ""}">${captionWithMore(message, entryId)}</p>` : "";
+    const photoHtml = photoPath ? `<div class="ig-photo" data-entry-photo="${escapeHtml(photoPath)}" role="img" aria-label="Post photo"><img alt="" loading="lazy">${carousel}</div>` : "";
 
     // ⋯ menu: your OWN post → Delete (author-only; DB-enforced via RLS). Someone else's → Message.
     // Discover posts (never yours) keep no menu. Delete shows for own posts whether DB-backed or local.
@@ -9857,18 +9991,7 @@
           </div>
         </div>`;
 
-    // Progress tag in the header (rule glyph + label + signed points), e.g. "🏋️ Workout +2".
-    // A post's own check-ins are rows of their own, under the words or the photo.
-    const progress = progressListHtml(feedActs.filter((a) => a && a.kind !== "statcard" && (a.label || a.ruleLabel)));
-    let tagHtml = "";
-    if (item.rule) {
-      tagHtml = `<span class="ig-tag">${ruleIconSvg(item.rule, "icon-xs")} ${escapeHtml(item.rule.label)} ${escapeHtml(formatSigned(points))}</span>`;
-    } else if (entry.kind === "post" && points && !(item.places?.length > 1)) {   // it scores differently in each
-      tagHtml = `<span class="ig-tag">${escapeHtml(formatSigned(points))}</span>`;
-    }
-    const affinityHtml = (isDiscover && item.discover.reason)
-      ? `<span class="ig-affinity">${escapeHtml(item.discover.reason)}</span>`
-      : "";
+    const didHtml = feedDidHtml(entryId, item.rule ? [progressItem(item.rule, entry.amount, item.rule.dailyTarget)] : feedActs.filter((a) => a && a.kind !== "statcard" && (a.label || a.ruleLabel)), statCard);
 
     const likeBtn = canSocial
       ? `<button class="ig-action-btn${social.liked_by_me ? " is-liked" : ""}" type="button" data-feed-like="${escapeHtml(entryId)}" aria-pressed="${social.liked_by_me ? "true" : "false"}" aria-label="${social.liked_by_me ? "Unlike" : "Like"}">${FEED_HEART_SVG}<span class="ig-n">${social.like_count || ""}</span></button>`
@@ -9882,14 +10005,9 @@
     const followBtn = (isDiscover && signalsReady() && item.discover.authorId)
       ? (item.discover.following
           ? `<span class="ig-following">Following</span>`
-          : `<button class="ig-action-follow" type="button" data-discover-follow="${escapeHtml(item.discover.authorId)}"><span aria-hidden="true">+</span> Follow</button>`)
+          : `<button class="ig-action-follow" type="button" data-discover-follow="${escapeHtml(item.discover.authorId)}">Follow</button>`)
       : "";
 
-    // Caption line — only for photo posts (text-only posts already show the caption as the media),
-    // with a "… more" truncation for long captions.
-    const captionHtml = ((photoPath || statCard) && message)
-      ? `<div class="ig-caption"><span class="ig-name">${name}</span>${captionWithMore(message, entryId)}</div>`
-      : "";
     const commentsHtml = renderFeedComments(item, canSocial, social);
     const inputHtml = canSocial ? renderFeedCommentInput(entryId) : "";
     // The author avatar+name is tappable → opens their profile (not for your own posts).
@@ -9921,27 +10039,42 @@
     return `
       <article class="ig-card${milestone ? " is-milestone" : ""}" data-feed-entry="${escapeHtml(entryId)}">
         <div class="ig-card-header">
-          ${feedHeadHtml(item, `<span class="ig-head-name">${name}</span>`, fromWorld)}
+          ${feedHeadHtml(item, `<span class="ig-head-name">${name}</span>`, from)}
           ${viaBadge}
-          ${isDiscover ? affinityHtml : tagHtml}
+          ${followBtn}
           ${menuHtml}
         </div>
-        ${mediaHtml}
-        ${progress}
+        ${wordsHtml}
+        ${photoHtml}
+        ${didHtml}
         <div class="ig-actions">
           ${likeBtn}
           ${commentBtn}
           ${shareBtn}
-          ${followBtn}
         </div>
-        ${captionHtml}
         ${commentsHtml}
         ${inputHtml}
       </article>
     `;
   }
 
-  // Caption with an Instagram-style "… more" truncation; "more" expands it in place.
+  // What was done, a small pill each, and for a day in a community how much of it that was.
+  const FEED_DID = 4;
+  function feedDidHtml(entryId, items, card) {
+    const id = `did:${entryId}`, shown = items.length > FEED_DID + 1 && !feedCaptionOpen.has(id) ? items.slice(0, FEED_DID) : items;
+    const pills = shown.map((item) => {
+      const p = { ...item, label: String(item.label || item.ruleLabel), unit: String(item.unit || "") }, text = progressText(p);
+      return `<li>${checkinTile(p)}<span>${text === "Done" ? `<b>${escapeHtml(p.label)}</b>` : text.toLowerCase().includes(p.label.toLowerCase()) ? `<b>${escapeHtml(text)}</b>` : `<b>${escapeHtml(p.label)}</b> ${escapeHtml(text)}`}</span></li>`;
+    }).join("");
+    const more = items.length - shown.length;
+    const list = pills ? `<ul class="ig-did">${pills}${more ? `<li class="is-more"><button type="button" data-feed-caption-expand="${escapeHtml(id)}">${more} more</button></li>` : ""}</ul>` : "";
+    if (!card) return list;
+    const done = numberOrDefault(card.done, 0), total = numberOrDefault(card.total, 0), rank = numberOrDefault(card.rank, 0), all = done >= total;
+    const facts = [numberOrDefault(card.streak, 0) > 1 && `${card.streak} days in a row`, rank > 0 && numberOrDefault(card.size, 0) > 1 && `#${rank} of ${card.size}`].filter(Boolean).join(" · ");
+    return `<div class="ig-day">${total ? todayRing(Math.min(100, Math.round(100 * done / total)), all ? svgIcon("check", "icon-sm") : `${done}/${total}`) : ""}<span><b>${!total ? "Checked in" : !all ? `${done} of ${total} done` : total > 1 ? `All ${total} done` : "Done for the day"}</b>${facts ? `<small>${escapeHtml(facts)}</small>` : ""}</span></div>${list}`;
+  }
+
+  // Long words are cut short; "more" opens them in place.
   function captionWithMore(message, entryId) {
     const LIMIT = 140;
     const id = String(entryId);
@@ -10185,7 +10318,7 @@
     const shareBtn = event.target.closest("[data-feed-share]");
     if (shareBtn) { sharePost(shareBtn.dataset.feedShare); return; }
     const capMore = event.target.closest("[data-feed-caption-expand]");
-    if (capMore) { feedCaptionOpen.add(String(capMore.dataset.feedCaptionExpand)); replaceFeedCard(capMore.dataset.feedCaptionExpand); return; }
+    if (capMore) { const id = String(capMore.dataset.feedCaptionExpand); feedCaptionOpen.add(id); replaceFeedCard(id.replace(/^did:/, "")); return; }
     const followBtn = event.target.closest("[data-discover-follow]");
     if (followBtn) { followFromDiscover(followBtn.dataset.discoverFollow, followBtn); return; }
     const expandBtn = event.target.closest("[data-feed-expand]");
@@ -10869,7 +11002,7 @@
     const personal = world.type === "personal";
     if (els.communityDetailView) els.communityDetailView.classList.toggle("is-personal-world", personal);
     if (els.worldBanner) els.worldBanner.classList.toggle("is-personal", personal);
-    if (els.worldIcon) els.worldIcon.dataset.color = worldFaceColor(world.id);
+    [els.worldIcon, els.worldBanner].forEach((el) => { if (el) el.dataset.color = worldFaceColor(world.id); });
     if (els.worldName) els.worldName.textContent = world.name;
     if (els.worldIconFallback) els.worldIconFallback.innerHTML = worldFaceMark(world.name);
     if (els.worldSubtitle) {
@@ -11859,10 +11992,11 @@
   // Several communities or goals as one: a check-in that counts in two of them is one check-in,
   // done as much as it is in the best of them, and only from the day the first of them began.
   function trendAll(tiles, weeks) {
-    const each = tiles.map(checkinWorldFromTile).filter(Boolean).map((w) => trendDays(w, "me", weeks)).filter((t) => t.rules.length);
+    const each = tiles.map((tile) => { const w = checkinWorldFromTile(tile); return w && { ...trendDays(w, "me", weeks), tile }; }).filter((t) => t?.rules.length);
     if (!each.length) return null;
     const rules = new Map();
-    each.forEach((t) => t.rules.forEach((r) => { const id = ruleActivityKey(r); if (!rules.has(id)) rules.set(id, { ...r, id }); }));
+    // `places` = where it counts, by name.
+    each.forEach((t) => t.rules.forEach((r) => { const id = ruleActivityKey(r); if (!rules.has(id)) rules.set(id, { ...r, id, places: [] }); rules.get(id).places.push(t.tile.name); }));
     const days = each[0].days.map(({ date }, i) => {
       const values = {}, parts = {};
       each.forEach((t) => { if (t.days[i].on) t.days[i].rules.forEach((r) => {
@@ -11873,7 +12007,12 @@
       const on = each.some((t) => t.days[i].on);
       return { date, on, rest: !on && each.some((t) => t.days[i].rest), values, ...trendDone([...rules.values()].filter((r) => r.id in parts), (r) => parts[r.id]) };
     });
-    return { rules: [...rules.values()], today: each[0].today, days };
+    return { rules: [...rules.values()], today: each[0].today, days, tiles: each.map((t) => t.tile) };
+  }
+  // Whose days these are, in words: your communities, your goals, or both.
+  function trendFrom(tiles) {
+    const kinds = [["community", "communities"], ["personal", "goals"]].filter(([type]) => tiles.some((t) => t.type === type)).map(([, name]) => name);
+    return tiles.length === 1 ? tiles[0].name : `${kinds.length > 1 ? "Your" : "All your"} ${kinds.join(" and ")} together`;
   }
   // The same days, about one check-in.
   function trendOnly({ rules, today, days }, id) {
@@ -12000,20 +12139,25 @@
     if (rule) return "";
     if (i > -1 && span < TREND_WEEKS) {
       const d = t.days[i], items = d.rules.map((r) => ({ rule: r, value: numberOrDefault(d.values[r.id], 0) })).sort((a, b) => (b.value > 0) - (a.value > 0));
-      return `<section class="tr-card tr-day"><h4>${escapeHtml(trendDayName(at))}</h4>${didListHtml(items, i === t.today ? "Not yet" : undefined)}</section>`;
+      // What you did. With a lot to do, what you didn't is a tap away.
+      const left = items.filter((x) => !(x.value > 0)).length, fold = left && items.length > TODAY_ROWS, shown = fold && !trendView.all ? items.slice(0, -left) : items;
+      return `<section class="tr-card tr-day"><h4>${escapeHtml(trendDayName(at))}</h4>${shown.length ? didListHtml(shown, i === t.today ? "Not yet" : undefined) : ""}${fold ? trendMoreHtml(`Show ${left} ${i === t.today ? "still to do" : "not done"}`) : ""}</section>`;
     }
     const [from, to] = i > -1 ? [i, i + 7] : trendPage();
     const rows = t.rules.map((r) => {
       const days = t.days.slice(from, to), on = days.filter((d) => d.on && d.rules.includes(r)), hits = on.filter((d) => d.values[r.id] > 0);
       const of = on.length - (on.some((d) => d.date === todayIso && !(d.values[r.id] > 0)) && on.length > 1);   // today isn't over yet
-      return { r, days, of, n: hits.length, usual: trendAvg(hits, r.id) };
+      return { r, days, of, n: hits.length };
     }).filter((x) => x.of > 0).sort((a, b) => b.n / b.of - a.n / a.of);
-    return rows.length ? `<section class="tr-card tr-list"><h4>Each check-in</h4><ul>${rows.map(({ r, days, of, n, usual }) => {
+    // What you do most, and the rest a tap away. A row is one line; its amounts are a tap away too.
+    const all = trendView.all || rows.length <= TODAY_ROWS;
+    return rows.length ? `<section class="tr-card tr-list"><h4>Each check-in</h4><ul>${rows.slice(0, all ? rows.length : TODAY_ROWS - 1).map(({ r, days, of, n }) => {
       const often = !n ? (to > t.today ? "Not yet" : "Not once") : of === 1 ? "Done" : n === of ? (r.days.length ? "Every time" : "Every day") : `${n} of ${plural(of, "day")}`;
-      return `<li><button type="button" data-tr-rule="${escapeHtml(r.id)}">${checkinTile(r)}<span><strong>${escapeHtml(checkinName(r))}</strong><small>${escapeHtml(often + (n && wtRuleIsCounter(r) ? `, usually ${wtAmount(usual, r)}` : ""))}</small></span>
+      return `<li><button type="button" data-tr-rule="${escapeHtml(r.id)}">${checkinTile(r)}<strong>${escapeHtml(checkinName(r))}</strong>${days.length > 7 ? `<small>${n} of ${of}</small>` : `<span class="visually-hidden">${often}</span>`}
           ${days.length > 7 ? `<span class="tr-part" aria-hidden="true"><i style="width:${Math.round(n / of * 100)}%"></i></span>` : `<span class="tr-pips" aria-hidden="true">${days.map((d) => { const part = d.on && d.rules.includes(r) ? trendPart(r, d.values[r.id]) : -1; return `<i class="is-${part < 0 ? "off" : part >= 1 ? 3 : part > 0 ? 2 : 0}"></i>`; }).join("")}</span>`}${svgIcon("chevron-right", "icon-sm")}</button></li>`;
-    }).join("")}</ul></section>` : "";
+    }).join("")}</ul>${rows.length > TODAY_ROWS ? trendMoreHtml(`Show all ${rows.length}`) : ""}</section>` : "";
   }
+  const trendMoreHtml = (more) => `<button type="button" class="td-all" data-tr-all aria-expanded="${!!trendView.all}">${trendView.all ? "Show less" : more}${svgIcon("chevron-down", "icon-sm")}</button>`;
 
   // The day or week next to the one you're on. Null at either end.
   function trendNext(dir) {
@@ -12029,7 +12173,7 @@
     const { span, rule } = trendView, t = trendShown(), f = trendFacts(t), one = rule && t.rules[0];
     return `<div class="tr${grow ? " is-new" : ""}" data-tr>
         <div class="segmented tr-spans" role="group" aria-label="How much to show">${TREND_SPANS.map(([n, label]) => `<button type="button" class="segmented-button${n === span ? " active" : ""}" data-tr-span="${n}" aria-pressed="${n === span}">${label}</button>`).join("")}</div>
-        ${one ? `<div class="tr-one">${checkinTile(one)}<strong>${escapeHtml(checkinName(one))}</strong><button type="button" class="td-new" data-tr-rule="">All check-ins</button></div>` : ""}
+        ${one ? `<div class="tr-one">${checkinTile(one)}<span><strong>${escapeHtml(checkinName(one))}</strong>${one.places ? `<small>Counts in ${escapeHtml(someOf(one.places))}</small>` : ""}</span><button type="button" class="td-new" data-tr-rule="">All check-ins</button></div>` : ""}
         <section class="tr-card">
           <div class="tr-nav">${[[-1, "left", "Earlier"], [1, "right", "Later"]].map(([dir, side, label]) => `<button type="button" data-tr-step="${dir}" aria-label="${label}"${trendNext(dir) ? "" : " disabled"}>${svgIcon("chevron-" + side, "icon-sm")}</button>`).join("")}</div>
           <div class="tr-head" aria-live="polite">${trendHeadHtml(f)}</div>
@@ -12043,7 +12187,7 @@
   function showTrend(root, change) {
     const page = trendView.back;
     Object.assign(trendView, change);
-    const box = root.querySelector("[data-tr]"), redraw = Object.keys(change).some((k) => k !== "at" && k !== "back") || trendView.back !== page;
+    const box = root.querySelector("[data-tr]"), redraw = Object.keys(change).some((k) => !["at", "back", "all"].includes(k)) || trendView.back !== page;
     if (redraw) { box.outerHTML = trendHtml(true); return; }
     const t = trendShown(), f = trendFacts(t);
     box.classList.remove("is-new");
@@ -12149,7 +12293,7 @@
     const world = key && checkinWorldFromTile(worldTileFromKey(key));
     const trend = world ? null : trendAll(briefTiles());
     if (!world && !trend) return;
-    trendView = { id: null, who: "me", span: 1, back: 0, at, rule: "" };
+    trendView = { id: null, who: "me", span: 1, back: 0, at, rule: "", all: false };
     if (trend) {
       trendNow = { trend, world: null, who: "me", whose: "your", name: "Your days" };
       trendView.back = at || trendWeek(trend) + 7 > trend.today ? 0 : 1;
@@ -12160,7 +12304,7 @@
     back.setAttribute("data-week-sheet", "");
     back.innerHTML = `<div class="post-overlay-sheet wt-sheet wk-sheet" role="dialog" aria-modal="true" aria-labelledby="weekTitle">
         <div class="post-overlay-bar"><span class="post-overlay-grab" aria-hidden="true"></span><button type="button" class="post-overlay-close" data-week-close aria-label="Close">✕</button></div>
-        <div class="post-overlay-scroll wt-sheet-body"><div class="wts-head"><h3 class="wts-title" id="weekTitle">Trends</h3><p class="wts-sub">${world ? escapeHtml(world.name) : "Everything you do, together"}</p></div>
+        <div class="post-overlay-scroll wt-sheet-body"><div class="wts-head"><h3 class="wts-title" id="weekTitle">Trends</h3><p class="wts-sub">${escapeHtml(world ? world.name : trendFrom(trend.tiles))}</p></div>
           <div data-trends>${world ? "" : trend.days.some((d) => d.done) ? trendHtml(true) : `<p class="tr-none">Your days fill in here once you check in.</p>`}</div></div></div>`;
     document.body.appendChild(back);
     if (world) renderTrends(world, normalizeCommunityAnalytics(world.community).modules);
@@ -12202,15 +12346,16 @@
     });
     root.addEventListener("click", (event) => {
       if (slid?.moved && event.detail) { slid = null; return; }   // the end of a slide, not a tap
-      const hit = event.target.closest("[data-tr-at], [data-tr-people], [data-tr-step], [data-tr-span], [data-tr-rule]");
+      const hit = event.target.closest("[data-tr-at], [data-tr-people], [data-tr-step], [data-tr-span], [data-tr-rule], [data-tr-all]");
       if (!hit) return;
       const { trStep, trSpan, trRule } = hit.dataset, back = (sel) => root.querySelector(sel)?.focus({ preventScroll: true });
       if (trStep) { showTrend(root, trendNext(Number(trStep))); back(`[data-tr-step="${trStep}"]:not(:disabled)`); return; }
       if (trSpan) { if (Number(trSpan) !== trendView.span) { showTrend(root, { span: Number(trSpan), back: 0, at: "" }); back(`[data-tr-span="${trSpan}"]`); } return; }
+      if ("trAll" in hit.dataset) { showTrend(root, { all: !trendView.all }); back("[data-tr-all]"); return; }
       if (trRule !== undefined) {
         showTrend(root, { rule: trRule, at: "" });
         const top = root.querySelector("[data-tr]");
-        if (top.getBoundingClientRect().top < 70) top.scrollIntoView({ block: "start", behavior: worldsReducedMotion() ? "auto" : "smooth" });
+        if (top.getBoundingClientRect().top < (root.querySelector(".wts-head")?.getBoundingClientRect().bottom ?? 70)) top.scrollIntoView({ block: "start", behavior: worldsReducedMotion() ? "auto" : "smooth" });
         back(trRule ? ".tr-one button" : ".tr-list button");
         return;
       }
@@ -17097,17 +17242,6 @@
     for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
     return DAY_SCHEDULE_PALETTE[h % DAY_SCHEDULE_PALETTE.length];
   }
-  // Darken a #rrggbb hex toward black by `factor` (0-1), preserving hue. Used for the feed
-  // text-post accent bar's bright→dark gradient. Returns the input unchanged if not 6-digit hex.
-  function shadeHex(hex, factor) {
-    var m = /^#?([0-9a-fA-F]{6})$/.exec(String(hex || ""));
-    if (!m) return hex;
-    var n = parseInt(m[1], 16);
-    var r = Math.round(((n >> 16) & 255) * factor);
-    var g = Math.round(((n >> 8) & 255) * factor);
-    var b = Math.round((n & 255) * factor);
-    return "#" + ((1 << 24) | (r << 16) | (g << 8) | b).toString(16).slice(1);
-  }
   function dayScheduleClock(min) {
     var h = Math.floor(min / 60), m = Math.round(min % 60);
     return String(h).padStart(2, "0") + ":" + String(m).padStart(2, "0");
@@ -18424,7 +18558,7 @@
     const myAv = renderAvatar({ className: "challenge-big-av", name: state.profile.name, avatarUrl: state.profile.avatarUrl });
     const oppAv = renderAvatar({ className: "challenge-big-av", name: oppName, color: (oppM && oppM.color) || "#9a4a2c", avatarUrl: oppM && oppM.avatarUrl });
     const seg = CHALLENGE_DURATIONS.map((dur) => `<button type="button" class="challenge-seg${d.duration === dur.id ? " on" : ""}" data-challenge-duration="${dur.id}">${escapeHtml(dur.label)}</button>`).join("");
-    const forfeitBox = d.forfeitOn ? `<textarea class="challenge-forfeit-text" data-challenge-forfeit-text rows="2" maxlength="120" placeholder="Loser buys coffee">${escapeHtml(d.forfeitText)}</textarea>` : "";
+    const forfeitBox = d.forfeitOn ? `<textarea class="challenge-forfeit-text" data-challenge-forfeit-text rows="2" maxlength="120" placeholder="Buys the coffee">${escapeHtml(d.forfeitText)}</textarea>` : "";
     openChallengeOverlay("challenge-setup", "New challenge", `
       <div class="challenge-vs-head">
         <div class="challenge-vs-side">${myAv}<span class="challenge-vs-me">You</span></div>
@@ -18473,8 +18607,8 @@
       <div class="challenge-result-card">
         <div class="challenge-vs-mini">${challengeAvatarHtml(challenge, challengeOpponentUser(challenge), "challenge-mini-av")}<span class="challenge-vs">VS</span>${challengeAvatarHtml(challenge, state.account.userId, "challenge-mini-av")}</div>
         <p class="challenge-result-title"><strong>${escapeHtml(oppName)} challenged you</strong></p>
-        <p class="challenge-result-sub">${escapeHtml(challengeMetricLabel(challenge))} · ${escapeHtml(challengeDuration(challenge.duration).label)}${community ? " · in " + escapeHtml(community.name) : ""}</p>
-        ${challenge.forfeit ? `<p class="challenge-forfeit-note">Loser: ${escapeHtml(challenge.forfeit)}</p>` : ""}
+        ${community ? `<p class="challenge-result-sub">in ${escapeHtml(community.name)}</p>` : ""}
+        ${matchTermsHtml(challenge)}
         <div class="challenge-actions"><button type="button" class="ghost-button" data-challenge-decline="${escapeHtml(String(challenge.id))}">Decline</button><button type="button" class="primary-button challenge-accept" data-challenge-accept="${escapeHtml(String(challenge.id))}">Accept</button></div>
       </div>`);
   }
@@ -18543,6 +18677,20 @@
     if (i >= 0) state.challenges[i] = next; else state.challenges = [next].concat(state.challenges || []);
   }
 
+  // What you're playing for: what wins, which days count, and what the loser owes.
+  function challengeForfeit(challenge) {
+    const text = String(challenge.forfeit || "").trim().replace(/^(the )?loser\b[\s:]*/i, "");
+    return text && text[0].toUpperCase() + text.slice(1);
+  }
+  function matchTermsHtml(contest) {
+    const days = [contest.startAt, contest.endAt].map((iso) => iso && localDateKey(new Date(iso))), loser = challengeForfeit(contest);
+    const when = contest.status === "pending" ? `${challengeDuration(contest.duration).label}, from when you accept` : [...new Set(days.filter(Boolean))].map(trendDayName).join(" to ");
+    return `<dl class="challenge-terms">${[["To win", contestMetricLabel(contestCommunity(contest), contest.metric) + (contest.scoringMode === "avg_active" ? ", average per person" : "")], ["Days", when], ["Loser", loser]]
+      .filter(([, value]) => value).map(([name, value]) => `<div><dt>${name}</dt><dd>${escapeHtml(value)}</dd></div>`).join("")}</dl>`;
+  }
+  const matchLogHtml = (contest) => `<button type="button" class="primary-button" data-challenge-log="${escapeHtml(String(contest.communityId))}" data-challenge-rule="${escapeHtml(contest.metric)}">Log</button>`;
+  const matchActsHtml = (contest) => `<div class="challenge-actions"><button type="button" class="ghost-button" data-challenge-close>OK</button>${matchLogHtml(contest)}</div>`;
+
   // ── Live duel / result ──
   function openChallengeDuel(id) {
     const challenge = challengeById(id); if (!challenge) { showToast("That challenge isn't available"); return; }
@@ -18556,15 +18704,15 @@
     const share = pair.me + pair.opp > 0 ? Math.round((pair.me / (pair.me + pair.opp)) * 100) : 50;
     const lead = pair.lead > 0 ? `You’re ahead by ${formatCount(pair.lead)}` : pair.lead < 0 ? `${escapeHtml(name)} is ahead by ${formatCount(-pair.lead)}` : "All square";
     openChallengeOverlay("challenge-duel", `You against ${name}`, `
-      ${contestHeadHtml("One on one", [community?.name, challengeMetricLabel(challenge)], contestCountdownText(challenge))}
+      ${contestHeadHtml("One on one", [community?.name], contestCountdownText(challenge))}
       <div class="challenge-duel-scores">
         <div class="challenge-duel-side">${challengeAvatarHtml(challenge, pair.meUser, "challenge-duel-av")}<span>You</span><strong>${formatCount(pair.me)}</strong></div>
         <button type="button" class="challenge-duel-side" data-compete-user="${escapeHtml(String(pair.oppUser || ""))}" data-compete-community="${escapeHtml(String(challenge.communityId || ""))}" aria-label="View ${escapeHtml(name)}’s profile. They have ${formatCount(pair.opp)}">${challengeAvatarHtml(challenge, pair.oppUser, "challenge-duel-av")}<span>${escapeHtml(name)}</span><strong>${formatCount(pair.opp)}</strong></button>
       </div>
       <div class="challenge-tug" aria-hidden="true"><i style="width:${share}%"></i></div>
       <p class="challenge-lead-line">${lead}</p>
-      ${challenge.forfeit ? `<p class="challenge-forfeit-note">Loser: ${escapeHtml(challenge.forfeit)}</p>` : ""}
-      <button type="button" class="primary-button" data-challenge-log="${escapeHtml(String(challenge.communityId))}">Log a check-in</button>`);
+      ${matchTermsHtml(challenge)}
+      ${matchActsHtml(challenge)}`);
   }
   function renderChallengeResult(challenge) {
     if (challenge.status === "declined") {
@@ -18582,7 +18730,7 @@
         <div class="challenge-vs-mini">${challengeAvatarHtml(challenge, pair.meUser, "challenge-mini-av")}<span class="challenge-vs">VS</span>${challengeAvatarHtml(challenge, pair.oppUser, "challenge-mini-av")}</div>
         <strong class="challenge-result-big">${!winner ? "It’s a tie" : won ? "You won!" : `${escapeHtml(name)} won this one`}</strong>
         <p class="challenge-result-sub">${formatCount(pair.me)} to ${formatCount(pair.opp)}, ${escapeHtml(challengeMetricLabel(challenge).toLowerCase())} over ${escapeHtml(challengeDuration(challenge.duration).label)}${won && wins > 1 ? `. That’s ${wins} wins` : ""}</p>
-        ${winner && challenge.forfeit ? `<p class="challenge-forfeit-note">${won ? `${escapeHtml(name)} owes` : "You owe"}: ${escapeHtml(challenge.forfeit)}</p>` : ""}
+        ${winner && challenge.forfeit ? `<p class="challenge-forfeit-note">${won ? `${escapeHtml(name)} owes` : "You owe"}: ${escapeHtml(challengeForfeit(challenge))}</p>` : ""}
         <button type="button" class="primary-button" data-challenge-rematch="${escapeHtml(String(challenge.id))}">Rematch</button>
       </div>`);
     if (won && !challengeCelebrated[challenge.id]) { challengeCelebrated[challenge.id] = true; celebrateBurst(document.querySelector("[data-challenge-overlay] .challenge-vs-mini")); }
@@ -18757,7 +18905,7 @@
     const acc = find("[data-challenge-accept]"); if (acc) { acceptChallenge(acc.dataset.challengeAccept, acc); return; }
     const dec = find("[data-challenge-decline]"); if (dec) { declineChallenge(dec.dataset.challengeDecline, dec); return; }
     const undo = find("[data-challenge-cancel]"); if (undo) { cancelChallenge(undo.dataset.challengeCancel, undo); return; }
-    const log = find("[data-challenge-log]"); if (log) { closeChallengeOverlay(); challengeOpenLog(log.dataset.challengeLog); return; }
+    const log = find("[data-challenge-log]"); if (log) { closeChallengeOverlay(); challengeOpenLog(log.dataset.challengeLog, log.dataset.challengeRule); return; }
     const rem = find("[data-challenge-rematch]"); if (rem) { const c = challengeById(rem.dataset.challengeRematch); closeChallengeOverlay(); if (c) openChallengeSetup(challengeOpponentUser(c), c.communityId); return; }
   }
   function onChallengeChange(event) {
@@ -18779,9 +18927,14 @@
     document.addEventListener("change", onChallengeChange);
     document.addEventListener("input", onChallengeInput);
   }
-  function challengeOpenLog(communityId) {
+  // Straight to the check-in the match is about, or everything there when it's for points.
+  function challengeOpenLog(communityId, metric) {
     if (communityId) { state.selectedCommunityId = communityId; saveState(); }
-    openPostComposer();
+    const key = `community:${communityId}`, tile = worldTileFromKey(key), here = checkinWorldFromTile(tile) ? worldCheckinCounts(tile).rules : [];
+    const rule = contestRule((state.communities || []).find((c) => c.id === communityId), metric);
+    // One you hid from your lists isn't on that sheet, so the "+" page it is.
+    if (rule ? here.some((r) => r.id === rule.id) : here.length) openWorldsCheckinSheet(key, rule?.id);
+    else openPostComposer();
   }
   // A small Challenge button for a community member row / profile (own + non-server members get none).
   function challengeButtonHtml(opponentUserId, communityId, opts) {
@@ -18873,7 +19026,8 @@
     return competeState(ids).waiting.map((c) => {
       const name = challengeOpponentName(c), id = escapeHtml(String(c.id));
       return `<div class="cp-card cp-wait"><span class="cp-top">${challengeAvatarHtml(c, challengeOpponentUser(c), "td-face")}<span class="cp-name"><strong>${escapeHtml(c.iAmOpponent ? `${name} challenged you` : `Waiting for ${name}`)}</strong><small>${escapeHtml([ids.length > 1 && challengeCommunity(c)?.name, challengeMetricLabel(c), challengeDuration(c.duration).label].filter(Boolean).join(" · "))}</small></span></span>
-          ${c.iAmOpponent ? `${c.forfeit ? `<span class="cp-note">Loser: ${escapeHtml(c.forfeit)}</span>` : ""}<span class="cp-acts"><button type="button" data-challenge-decline="${id}">No thanks</button><button type="button" class="is-yes" data-challenge-accept="${id}">Accept</button></span>` : `<span class="cp-acts is-one"><button type="button" data-challenge-cancel="${id}">Cancel request</button></span>`}</div>`;
+          ${c.forfeit ? `<span class="cp-note">Loser: ${escapeHtml(challengeForfeit(c))}</span>` : ""}
+          ${c.iAmOpponent ? `<span class="cp-acts"><button type="button" data-challenge-decline="${id}">No thanks</button><button type="button" class="is-yes" data-challenge-accept="${id}">Accept</button></span>` : `<span class="cp-acts is-one"><button type="button" data-challenge-cancel="${id}">Cancel request</button></span>`}</div>`;
     }).join("");
   }
   function competePastHtml(c, across) {
@@ -19309,10 +19463,11 @@
     const tied = second && first.value === second.value;
     const line = !first ? "" : tied ? (over ? "It’s a tie" : "All square") : over ? `${first.team.name} won by ${formatCount(first.value - (second?.value || 0))}` : `${first.team.name} are ahead by ${formatCount(first.value - (second?.value || 0))}`;
     openChallengeOverlay("contest-team-battle", "Teams", `
-      ${contestHeadHtml("Teams", [community?.name, contestMetricLabel(community, contest.metric), contest.scoringMode === "avg_active" && "average per person"], contestCountdownText(contest))}
+      ${contestHeadHtml("Teams", [community?.name], contestCountdownText(contest))}
       <p class="cp-lead">${escapeHtml(line)}</p>
+      ${matchTermsHtml(contest)}
       ${scores.map((s, i) => `<section class="cp-team">${competeRow(rows[i], i, rows)}<div class="cp-people">${s.per.map((m) => `<button type="button" data-compete-user="${escapeHtml(m.userId)}" data-compete-community="${escapeHtml(contest.communityId)}" aria-label="${escapeHtml(`${m.name}, ${formatCount(m.score)}. View profile`)}">${challengeAvatarHtml(contest, m.userId, "td-face")}<span>${escapeHtml(memberFirstName(m))}</span><b>${formatCount(m.score)}</b></button>`).join("")}</div></section>`).join("")}
-      ${over || !contestMyTeam(contest) ? "" : `<button type="button" class="primary-button" data-challenge-log="${escapeHtml(contest.communityId)}">Log a check-in</button>`}
+      ${over || !contestMyTeam(contest) ? "" : matchActsHtml(contest)}
       ${contestCancelHtml(contest)}`);
   }
   async function cancelContest(id, btn) {
@@ -19474,7 +19629,7 @@
     const line = res.winner ? `${name(res.winner)} went through${gap ? "" : " on a tie (drawn first)"}` : starts > todayIso ? `Starts ${trendDayName(starts)}` : gap ? `${ahead} ${ahead === "You" ? "are" : "is"} ahead by ${formatCount(Math.abs(gap))}` : `All square. A tie sends ${name(m.aUser) === "You" ? "you" : name(m.aUser)} through`;
     const inside = `${yours ? `<span class="cp-yours">Your match</span>` : ""}${rows.map(competeRow).join("")}<span class="cp-when"><span>${escapeHtml(line)}</span>${set ? svgIcon("chevron-down", "icon-sm") : ""}</span>`;
     return `<div class="cp-match${yours ? " is-mine" : ""}">${set ? `<button type="button" data-contest-match="${escapeHtml(m.id)}" aria-expanded="${open}">${inside}</button>` : inside}
-        ${open ? `${contestDaysHtml(contest, m)}${yours && !res.ended && starts <= todayIso ? `<button type="button" class="primary-button" data-challenge-log="${escapeHtml(contest.communityId)}">Log a check-in</button>` : ""}` : ""}</div>`;
+        ${open ? `${contestDaysHtml(contest, m)}${yours && !res.ended && starts <= todayIso ? matchLogHtml(contest) : ""}` : ""}</div>`;
   }
   // Every round side by side, each match joined to the one it leads to.
   function contestTreeHtml(contest, mine) {

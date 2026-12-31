@@ -2058,7 +2058,7 @@
       var res = await invokeAi(sb, "bright-api", { mode: "recap", brief: facts });
       var brief = !res.error && res.data && res.data.brief;
       if (!brief) return { error: res.error || { message: "The AI returned an unexpected response." } };
-      return { error: null, you: String(brief.you || ""), next: String(brief.next || "") };
+      return { error: null, you: String(brief.you || ""), next: String(brief.next || ""), asks: Array.isArray(brief.asks) ? brief.asks.map(String) : [] };
     } catch (e) {
       return { error: { message: "Couldn't reach the AI service." } };
     }

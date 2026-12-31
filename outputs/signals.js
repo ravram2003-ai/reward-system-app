@@ -466,6 +466,16 @@
     }
   }
 
+  // Everyone I've blocked, or null when that couldn't be read.
+  async function fetchBlocked(meId) {
+    var sb = getClient();
+    if (!sb || !meId) return null;
+    try {
+      var res = await sb.from("blocks").select("blocked_user").eq("blocker_user", meId);
+      return res.error ? null : (res.data || []).map(function (r) { return r.blocked_user; });
+    } catch (e) { return null; }
+  }
+
   // True if I (blocker) have blocked this user. (We can never see if THEY blocked
   // us — that stays private; a send to them just fails neutrally.)
   async function isBlockedByMe(meId, otherId) {
@@ -1062,15 +1072,14 @@
     }
   }
 
-  // The communities get the caption and photo; the check-ins you chose to show go on the Feed post
-  // only. The existing share RPC creates a separate Feed thread, with an idempotent link to the
-  // group post.
+  // `progress` = the check-ins on the post. The existing share RPC makes the friends one: a separate
+  // post with its own thread, and an idempotent link to the group post.
   async function publishToAudience(userId, caption, photoPath, groups, feed, progress) {
     progress = progress || [];
     if ((!groups.length && !feed) || (!String(caption || "").trim() && !photoPath)) {
       return { error: { message: "Choose an audience and add a caption or photo." } };
     }
-    const created = await createPost(userId, caption, photoPath, groups.length ? [] : progress, true);
+    const created = await createPost(userId, caption, photoPath, progress, true);
     if (created.error || !created.post?.id) return { error: created.error || { message: "Couldn't create post." } };
     const id = created.post.id;
     const targets = groups.length ? groups.map(g => ({ type: "community", id: g.id, points: g.points }))
@@ -1273,6 +1282,7 @@
     var fields = {};
     if (Object.prototype.hasOwnProperty.call(patch, "caption")) fields.caption = patch.caption == null || patch.caption === "" ? null : String(patch.caption).slice(0, 2000);
     if (Object.prototype.hasOwnProperty.call(patch, "photo_path")) fields.photo_path = patch.photo_path ? String(patch.photo_path) : null;
+    if (Array.isArray(patch.activity)) fields.activity = patch.activity;
     if (!Object.keys(fields).length) return { error: null, post: null };
     try {
       var res = await sb.from("posts").update(fields).eq("id", postId).eq("author_user", userId).select(postCols()).single();
@@ -2297,6 +2307,7 @@
     blockUser: blockUser,
     unblockUser: unblockUser,
     isBlockedByMe: isBlockedByMe,
+    fetchBlocked: fetchBlocked,
     reportMessage: reportMessage,
     getNotifications: getNotifications,
     markNotificationsRead: markNotificationsRead,

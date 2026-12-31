@@ -2497,6 +2497,7 @@
     if (!signalsReady() || !userId) return;
     const res = await window.PointwellSignals.blockUser(state.account.userId, userId);
     if (res.error) { showToast("Couldn't block right now"); return; }
+    blockedPeople?.add(String(userId));
     sessionHiddenPeers.add(String(userId)); // drop the request row immediately
     showToast(`Blocked ${name || "them"} — they can no longer message you`);
     renderNotifications(); // re-render BOTH the list and the badge from the same source
@@ -2781,11 +2782,13 @@
     const me = state.account.userId;
     const firstName = memberFirstName(memberItem);
     if (blockButton.dataset.blocked === "true") {
-      await window.PointwellSignals.unblockUser(me, memberItem.userId);
+      const res = await window.PointwellSignals.unblockUser(me, memberItem.userId);
+      if (!res.error) blockedPeople?.delete(String(memberItem.userId));
       showToast(`Unblocked ${firstName}`);
     } else {
       const res = await window.PointwellSignals.blockUser(me, memberItem.userId);
       if (res.error) { showToast("Couldn't block right now"); return; }
+      blockedPeople?.add(String(memberItem.userId));
       showToast(`Blocked ${firstName}`);
     }
     await refreshBlockState(memberItem, thread);
@@ -3687,8 +3690,8 @@
     postComposer.day = options.day || null;
     // From a community's or goal's own page, its check-ins are the ones you came for.
     if (state.activeView === "community-detail") postComposer.from = state.worldDetailType === "personal" ? "personal:" + state.detailSystemId : "community:" + state.selectedCommunityId;
-    // The Feed starts off, unless it's what you came for: its own box, your profile, "Post to the
-    // feed too", or coming back to add it to a day the community already has.
+    // Friends (or anyone) start off, unless that's what you came for: the Feed's own box, your profile,
+    // "Post to friends too", or coming back to add them to a day the community already has.
     postComposer.isShared = postComposer.forFeed = !!(options.feed || options.draft);
     if (options.draft) {
       postComposer.sourceDraft = options.draft;
@@ -3956,20 +3959,21 @@
     return pc.targets.filter(t => t.on && t.matched);
   }
 
-  // Words and photos go to two kinds of places: the communities they belong to, and the Feed.
-  // With a check-in, that's only the ones it counts in, and they start on (they see the check-in
-  // anyway), unless you came to post to the Feed. Without one, you pick. A community that already
-  // has your day isn't offered again.
+  // Words and photos go to people: the communities they belong to, and your friends (or anyone).
+  // With a check-in, that's only the communities it counts in. They start on when you're logging it
+  // or came to post there, and off when you came from the Feed. Without one, you pick. A community
+  // that already has your day isn't offered again.
   function postGroups(pc) {
     const off = pc.day ? pc.had.filter((p) => !pc.shown.includes(p) && (pc.day.out.feed || pc.day.out.fresh.includes(p))) : [];
     const inDay = pc.communityIds.filter((id) => !off.length || pc.had.some((p) => p.in.includes(id) && !off.includes(p)));
     const ids = new Set(inDay.length ? inDay : pc.communityIds);   // take all of a community's off and it's not offered
+    if (!pc.day) pc.shown.forEach((p) => p.in.forEach((id) => ids.add(id)));
     selectedPostTargets(pc).forEach((t) => { if (t.type === "community" && !pc.day?.out.in.includes(t.id)) ids.add(t.id); });
     return ids.size || pc.activity.length || pc.postOnly ? state.communities.filter((c) => ids.has(c.id)) : state.communities;
   }
   const postHasContent = (pc) => !!(pc.caption.trim() || pc.file || pc.photoPath);
   function postGroupOn(pc, id) {
-    return pc.sees[id] ?? !!(pc.communityIds.length || (pc.activity.length && !pc.postOnly));
+    return pc.sees[id] ?? !!(pc.communityIds.includes(id) || (pc.activity.length && !pc.postOnly));
   }
 
   function audienceFor(pc) {
@@ -3977,7 +3981,7 @@
     return { groups, label: placesText(groups, content && pc.isShared) };
   }
   function placesText(groups, feed) {
-    return [groups.length > 1 ? groups.length + " communities" : groups[0]?.name, feed && "feed"].filter(Boolean).join(" + ");
+    return [groups.length > 1 ? groups.length + " communities" : groups[0]?.name, feed && feedWho()].filter(Boolean).join(" and ");
   }
 
   function composerAction(pc) {
@@ -4012,15 +4016,18 @@
     if (pc.day) {
       const has = pc.day.out.in.map((id) => state.communities.find((c) => c.id === id)?.name).filter(Boolean);
       if (has.length) lines.push(`${has.length > 1 ? `${has.length} communities have` : `${has[0]} has`} it already.`);
-      if (pc.day.out.feed) lines.push("It’s on the feed already.");
+      if (pc.day.out.feed) lines.push(`${isPrivateAccount() ? "Your friends have" : "Everyone has"} it already.`);
+      if (groups.length && !pc.isShared) lines.push("It goes on your day in Activity.");
     }
     if (groups.length > 1 && !pc.day) lines.push("They share one comment thread.");
-    if (groups.length && pc.isShared) lines.push("Comments on the feed stay separate.");
-    if (pc.postOnly && (pc.shown.length || pc.activity.length)) {
-      if (!pc.isShared) lines.push(!postGroups(pc).some((c) => postGroupOn(pc, c.id)) ? "Progress only shows on the feed." : pc.day ? "It goes on your day in Activity." : "It goes next to what you’ve logged in Activity.");
-      else if (groups.length) lines.push("Progress shows on the feed post.");
-      if (pc.activity.length) lines.push(`${pc.activity.length > 1 ? "The new check-ins are" : `${checkinName(pc.activity[0])} is`} logged when you post.`);
+    if (groups.length && pc.isShared) lines.push("Each post has its own comments.");
+    if (groups.length && !pc.day) {   // only what counts there goes with it
+      const all = progressFor(pc).map((p) => p.label), there = new Set(progressFor(pc, groups).map((p) => p.label));
+      const out = all.filter((name) => !there.has(name));
+      const many = out.length > 1;
+      if (out.length) lines.push(`${many ? `${out.length} check-ins don’t` : `${out[0]} doesn’t`} count in ${groups.length > 1 ? "all of them" : groups[0].name}, so ${pc.isShared ? `${many ? "they only go" : "it only goes"} on your post to ${feedWho()}` : `${many ? "they’re" : "it’s"} left off`}.`);
     }
+    if (pc.postOnly && pc.activity.length) lines.push(`${pc.activity.length > 1 ? "The new check-ins are" : `${checkinName(pc.activity[0])} is`} logged when you post.`);
     if (content && !label && scores.some(t => t.type === "personal")) lines.push("Only you can see this note or photo.");
     if (!content && scores.length && !pc.postOnly) lines.push(scores.some(t => t.type === "community") ? "Your community sees the check-in. Nothing else is posted." : "Only you see this.");
     // While you search or choose, that's all there is.
@@ -4152,8 +4159,11 @@
   function feedShows(pc, act) {
     return pc.feedShows[act._id] ?? (pc.postOnly || selectedPostTargets(pc).some((t) => t.type === "community" && t.matchedRules.some((r) => r.activityId === act._id)));
   }
-  function feedProgress(pc) {
-    const now = pc.activity.filter((a) => feedShows(pc, a)).map((a) => {
+  // With `groups`, what goes on the post they share: only what counts in every one of them, which their members can see anyway.
+  function progressFor(pc, groups) {
+    const inAll = (has) => groups.every((g) => has(g.id));
+    const counts = (a) => (id) => selectedPostTargets(pc).some((t) => t.type === "community" && t.id === id && t.matchedRules.some((r) => r.activityId === a._id));
+    const now = pc.activity.filter((a) => groups ? inAll(counts(a)) : feedShows(pc, a)).map((a) => {
       const found = resolveQuickLogRule(a.srcContextType, a.srcContextId, a.srcRuleId);
       if (!found) return null;
       const values = a.srcContextType === "community" ? communityValuesForMember(a.srcContextId, "me", getTodayKey())
@@ -4161,7 +4171,8 @@
       // Logged some already today? Then this is only a part, so it isn't measured against the goal.
       return progressItem(found.rule, a.amount, numberOrDefault(values?.[a.srcRuleId], 0) > 0 ? 0 : found.rule.dailyTarget);
     }).filter(Boolean);
-    return pc.shown.map(({ key, in: where, ...item }) => item).concat(now);   // never which communities they count in
+    const before = groups ? pc.shown.filter((p) => inAll((id) => p.in.includes(id))) : pc.shown;
+    return before.map(({ key, in: where, ...item }) => item).concat(now);   // never which communities they count in
   }
   // What you're logging, each with its amount, and, when one counts in more than one place, which.
   function postPickedHtml(pc) {
@@ -4185,22 +4196,24 @@
       </section>` : ""}`;
   }
 
-  // Who can see what you post to the Feed (it's on your profile too). The database applies the same rule.
-  function feedReach() {
-    return state.profile.privacy === "private" ? "Private account: only your friends" : "Public account: anyone can see it";
-  }
+  // Everyone you reach outside your communities: your friends, or anyone at all if your account is
+  // public (it's on your profile too). The database applies the same rule. One set of words for it
+  // everywhere: the choice, the button, the ticks, the message box.
+  const isPrivateAccount = () => state.profile.privacy === "private";
+  const feedWho = () => isPrivateAccount() ? "friends" : "everyone";
 
-  // Who sees the words and the photo: its community, the Feed, or both.
+  // Who sees the words and the photo: its community, your friends (or anyone), or both.
   function audienceRow(on, attr, face, name, note) {
     return `<button type="button" role="checkbox" aria-checked="${on}" class="pc-see" ${attr}>
         ${face}<span><strong>${escapeHtml(name)}</strong><small>${escapeHtml(note)}</small></span><i aria-hidden="true">${svgIcon("check", "icon-sm")}</i></button>`;
   }
   function feedRow(on) {
-    return audienceRow(on, "data-pc-share", `<span class="pc-see-ic">${svgIcon("feed", "")}</span>`, "Feed", feedReach());
+    const [icon, name, note] = isPrivateAccount() ? ["users", "My friends", "Shows in their Feed"] : ["globe", "Anyone", "Your account is public"];
+    return audienceRow(on, "data-pc-share", `<span class="pc-see-ic">${svgIcon(icon, "")}</span>`, name, note);
   }
-  // The check-ins that go on the feed post. Tap one to leave it out.
+  // The check-ins your friends (or anyone) see on it. Tap one to leave it out.
   function feedChipsHtml(chips) {
-    return chips.length ? `<section class="share-shows"><h3>On your feed post</h3><p>Tap one to leave it out.</p><div class="act-chips share-chips">${chips.map((c) => `<button type="button" role="checkbox" aria-checked="${c.on}" class="act-chip" ${c.attr}>${c.icon}<span>${escapeHtml(c.text)}</span></button>`).join("")}</div></section>` : "";
+    return chips.length ? `<section class="share-shows"><h3>On your post to ${feedWho()}</h3><p>Tap one to leave it out.</p><div class="act-chips share-chips">${chips.map((c) => `<button type="button" role="checkbox" aria-checked="${c.on}" class="act-chip" ${c.attr}>${c.icon}<span>${escapeHtml(c.text)}</span></button>`).join("")}</div></section>` : "";
   }
   function communityReach(c) {
     const n = getCommunityMemberCount(c);
@@ -4213,11 +4226,11 @@
       return audienceRow(postGroupOn(pc, c.id), `data-pc-group="${escapeHtml(c.id)}"`, communityFaceHtml(c), c.name || "Community", communityReach(c));
     }).join("") + (few ? "" : `<button type="button" class="pc-see is-more" data-pc-see-all><span class="pc-see-ic">${svgIcon("users", "")}</span><span><strong>${all.some(c => postGroupOn(pc, c.id)) ? "Another community" : "One of your communities"}</strong><small>Only its members see it</small></span>${svgIcon("chevron-down", "icon-sm")}</button>`);
     const feed = pc.day?.out.feed ? "" : feedRow(pc.isShared);
-    const groupsFirst = pc.communityIds.length || (pc.activity.length && !pc.postOnly);
+
     const chips = pc.isShared && !pc.postOnly ? pc.activity.map((a) => ({ on: feedShows(pc, a), attr: `data-pc-feed-chip="${escapeHtml(a._id)}"`, icon: ruleIconSvg(a.label || "", "icon-xs"), text: checkinName(a) })) : [];
     return `<section class="pc-audience" aria-label="Who sees it">
       <h3>Who sees it?</h3>
-      ${all.length ? `<div class="pc-sees">${groupsFirst ? groups + feed : feed + groups}</div>`
+      ${all.length ? `<div class="pc-sees">${groups + feed}</div>`
         : `<div class="pc-sees">${pc.activity.length || !pc.forFeed ? feed : feed.replace("<button", "<button disabled")}</div>`}
       ${feedChipsHtml(chips)}
     </section>`;
@@ -4471,7 +4484,8 @@
     const audience = audienceFor(draft);
     const hasNote = postHasContent(draft);
     const onFeed = draft.isShared && hasNote;
-    const progress = onFeed ? feedProgress(draft) : [];   // as it stands before this log is added
+    const progress = onFeed ? progressFor(draft) : [];   // as it stands before this log is added
+    const inGroups = progressFor(draft, audience.groups);
     const groups = audience.groups.map(c => ({
       id: c.id, name: c.name, points: onTargets.find(t => t.type === "community" && t.id === c.id)?.points || 0
     }));
@@ -4495,7 +4509,7 @@
 
     let delivery = {};
     if (audience.label) {
-      delivery = await sendPost({ uid, caption, photo: photoPath, groups, feed: onFeed, progress, day: draft.day });
+      delivery = await sendPost({ uid, caption, photo: photoPath, groups, feed: onFeed, progress, inGroups, day: draft.day });
       if (delivery.error) {
         postComposerPublishing = false;
         renderPostComposer();
@@ -4581,8 +4595,9 @@
   }
 
   /* Sends a post to everyone it's for: `groups`, on your day in each of them if it's your day, else
-     as one post they share, then `feed`, a post of its own linked to the first. Whatever didn't go
-     through comes back as `left`, ready to send again by itself, so nobody gets it twice.
+     as one post they share, then `feed`, a post of its own for friends (or anyone), linked to the
+     first. Whatever didn't go through comes back as `left`, ready to send again by itself, so nobody
+     gets it twice.
      An error means nothing went out. */
   async function sendPost(p) {
     const S = window.PointwellSignals, { uid, caption, photo, progress, day } = p;
@@ -4594,7 +4609,7 @@
         error = tries.find((x) => x.error)?.error;
         src = tries.find((x) => x.id)?.id || src;
       } else if (missed.length) {
-        const r = await S.publishToAudience(uid, caption, photo, p.groups, false, []);
+        const r = await S.publishToAudience(uid, caption, photo, p.groups, false, p.inGroups);
         if (r.error) throw r.error;
         src = r.groupPostId;
         missed = [];
@@ -4603,7 +4618,8 @@
         // A day makes one feed post, so it's made from a community whose day hasn't been there yet.
         const from = day && day.ids.find((id) => !mySharedPosts[myDayIn(id)?.id]);
         const link = day ? from && (await S.ensureActivityPost(from, uid, getTodayKey())).id : src;
-        const r = link ? await S.shareToFeed(link, caption, photo, day || progress.length ? { ...day?.card, items: progress } : null)
+        // The copy starts with what's on the first post, so say what it carries whenever there's any.
+        const r = link ? await S.shareToFeed(link, caption, photo, day || progress.length || p.inGroups.length ? { ...day?.card, items: progress } : null)
           : await S.publishToAudience(uid, caption, photo, [], true, day ? progress.concat(day.card) : progress);
         feedId = r.id || r.feedId || "";
         error = r.error || error;
@@ -4615,8 +4631,8 @@
   }
   // What went out, and one tap to send the rest. `view` = you're not looking at it already.
   function sayPosted({ sent, groupPostId, feedId, left, error }, { view, note = "" } = {}) {
-    const missing = left && placesText(left.groups, left.feed).replace(/feed$/, "the feed").replace(" + ", " and ");
-    const said = error ? `Still couldn’t post to ${missing}.` : `Posted to ${placesText(sent, !!feedId)}${left ? `. It didn’t reach ${missing}.` : ""}`;
+    const missing = left && `Posting to ${placesText(left.groups, left.feed)}`;
+    const said = error ? `${missing} still didn’t work.` : `Posted to ${placesText(sent, !!feedId)}${left ? `. ${missing} didn’t work.` : ""}`;
     showToast(note ? `${said.replace(/([^.])$/, "$1.")} ${note}` : said,
       left ? { label: "Try again", onClick: () => sendTheRest(left) }
         : view && { label: "View", onClick: () => sent.length ? openWorldActivity(sent[0].id, { postId: groupPostId }) : openEntryPost(feedId) },
@@ -4635,8 +4651,8 @@
   /* ── Post your day ────────────────────────────────────────────────────────────────────────
      The post page with today's check-ins already on it, from one community or from everything you
      logged. In a community the words and photo go on your day in its Activity, where the check-ins
-     already are. On the feed it's a post of its own, with the day's card and the check-ins you left
-     on. Only people who don't have it yet are offered. */
+     already are. For friends (or anyone) it's a post of its own, with the day's card and the check-ins
+     you left on. Only people who don't have it yet are offered. */
   function myDayIn(communityId) {
     const today = getTodayKey();
     return (communityActivityByCommunity[communityId] || []).find((a) => a.entry.userId === "me" && a.entry.activityAnchor && a.entry.activityDate === today)?.entry;
@@ -4969,7 +4985,7 @@
     if (cancelBtn) cancelBtn.disabled = true;
     const finishLocal = () => {
       closeDeletePostConfirm();
-      if (isPost) { removePostLocally(entryId); closePostOverlay(); showToast((copy && copy.toast) || "Post deleted"); }
+      if (isPost) { removePostLocally(ids); closePostOverlay(); showToast((copy && copy.toast) || "Post deleted"); }
       else if (isProfile) { removeProfilePostLocally(entryId); closePostOverlay(); showToast("Post deleted"); }
       else deleteCommunityEntry(entryId, "Post deleted");
     };
@@ -4979,9 +4995,10 @@
       showToast(msg || "Couldn't delete the post");
     };
     const uid = state.account && state.account.userId;
+    const ids = (isPost && item.ids) || [entryId];   // a day that went to several communities is on each of them
     const canDb = signalsReady() && isDbEntryId(entryId) && typeof sig.del === "function";
     if (!canDb) { finishLocal(); return; }   // local/demo post — no DB row to delete
-    Promise.resolve(sig.del(entryId, uid)).then((res) => {
+    Promise.all(ids.map((id) => sig.del(id, uid))).then((all) => all.find((r) => r?.error)).then((res) => {
       if (res && res.error) { fail(communityDbError(res.error, "Couldn't delete the post")); return; }
       finishLocal();
     }).catch(() => fail("Couldn't delete the post"));
@@ -4989,23 +5006,17 @@
 
   // Drop a deleted unified POST from every local cache. The DB cascade also removed the linked
   // community_entries (the points it logged), so reload communities to re-sum the leaderboards.
-  function removePostLocally(postId) {
-    const id = String(postId);
-    Object.keys(communityPostsByCommunity).forEach((cid) => {
-      communityPostsByCommunity[cid] = (communityPostsByCommunity[cid] || []).filter((it) => String(it.entry.id) !== id);
-    });
-    Object.keys(communityActivityByCommunity).forEach((cid) => {
-      communityActivityByCommunity[cid] = (communityActivityByCommunity[cid] || []).filter((it) => String(it.entry.id) !== id);
-    });
-    followedPostItems = (followedPostItems || []).filter((it) => String(it.entry.id) !== id);
-    myProfilePostItems = (myProfilePostItems || []).filter((it) => String(it.entry.id) !== id);
-    Object.keys(mySharedPosts).forEach((src) => { if (String(mySharedPosts[src]) === id) delete mySharedPosts[src]; });
-    profilePostItemCache.delete(id);
-    feedItems = (feedItems || []).filter((it) => String(it.entry.id) !== id);
+  function removePostLocally(postIds) {
+    const gone = new Set(postIds.map(String)), stays = (it) => !gone.has(String(it.entry.id));
+    [communityPostsByCommunity, communityActivityByCommunity].forEach((by) => Object.keys(by).forEach((cid) => { by[cid] = (by[cid] || []).filter(stays); }));
+    followedPostItems = (followedPostItems || []).filter(stays);
+    myProfilePostItems = (myProfilePostItems || []).filter(stays);
+    Object.keys(mySharedPosts).forEach((src) => { if (gone.has(String(mySharedPosts[src]))) delete mySharedPosts[src]; });
+    feedItems = (feedItems || []).filter(stays);
     if (profileOverview && Array.isArray(profileOverview.posts)) {
-      profileOverview.posts = profileOverview.posts.filter((p) => String(p.entry_id) !== id);
+      profileOverview.posts = profileOverview.posts.filter((p) => !gone.has(String(p.entry_id)));
     }
-    clearFeedEngagementCaches(id);
+    gone.forEach((id) => { profilePostItemCache.delete(id); clearFeedEngagementCaches(id); });
     saveState();
     render();
     if (typeof loadCommunitiesFromDb === "function") loadCommunitiesFromDb(); // re-sum points after the cascade
@@ -9187,13 +9198,14 @@
   const feedReplyOpen = new Set();     // entryIds whose comment box is showing (it stays tucked away until you want it)
   const feedSocialFetched = new Set(); // entryIds already requested (prevents refetch loops)
   let feedItems = [];
-  // Unified posts (post-first model, #26). Rebuilt on load: post cards grouped by community for the
-  // community feed, and posts to followed profiles for the Friends feed.
+  // Unified posts (post-first model, #26). Rebuilt on load: post cards grouped by community, and posts
+  // from friends and people I follow. For you shows both.
   let communityPostsByCommunity = {};     // communityId -> [feed item], built via buildFeedItemForPost
-  let followedPostItems = [];             // posts to people I follow (profile target) → Friends feed
+  let followedPostItems = [];             // posts to people I follow (profile target)
   // Profile posts (personal posts on a profile; profile-posts.sql). Server truth, rebuilt on load:
-  let feedProfilePosts = [];              // raw profile_posts rows from people I follow → the Friends feed
-  let profilePostAuthors = {};            // authorId -> { name, avatarUrl } (from profileFollowing; profiles RLS is self-only)
+  let feedProfilePosts = [];              // raw profile_posts rows from people I follow
+  let profilePostAuthors = {};            // my friends and the people I follow: authorId -> { name, avatarUrl } (profiles RLS is self-only)
+  let blockedPeople = null;               // the people I've blocked. Null until it's known, and until then nobody else's community posts show
   const profilePostItemCache = new Map(); // postId -> built feed item, so openEntryPost can open a profile post
   // Discover (ranked public feed) state — fetched once per session via the discover_feed RPC.
   let discoverFeedRows = [];     // raw rows from discover_feed
@@ -9350,8 +9362,8 @@
     });
   }
 
-  // ── Feed tabs: Friends (existing community feed) | Discover (ranked public feed) ──
-  const FEED_TABS = [{ id: "friends", label: "Friends" }, { id: "discover", label: "Discover" }];
+  // ── Feed tabs: For you (friends, people you follow, your communities) | Discover (ranked public feed) ──
+  const FEED_TABS = [{ id: "friends", label: "For you" }, { id: "discover", label: "Discover" }];
 
   function currentFeedTab() {
     return state.feedTab === "discover" ? "discover" : "friends";
@@ -9383,6 +9395,7 @@
     const tab = btn.dataset.feedTab === "discover" ? "discover" : "friends";
     if (currentFeedTab() === tab) return;
     state.feedTab = tab;
+    feedShown = FEED_PAGE;
     saveState();
     if (tab === "discover" && !discoverLoaded && !discoverLoading) loadDiscoverFeed();
     renderFeed();
@@ -9558,34 +9571,74 @@
     fetchFeedSocial();
   }
 
+  /* ── For you ──────────────────────────────────────────────────────────────────────────────
+     Posts from your friends and the people you follow, and from your communities: posts, and days
+     someone put words or a photo on. A plain check-in or a note from the message box stays in the
+     community's Activity. The database already decides who can read each one; this only picks. */
+  const FEED_PAGE = 20;
+  let feedShown = FEED_PAGE;
+  const BIG_COMMUNITY = 20;   // more people than this and only your friends and the people you follow come through
+  const feedWords = (item) => String(item.entry.message || "").trim();
+
+  // One card per post, however many of your communities have it. `shared` = what friends see here already.
+  function communityFeedItems(shared) {
+    const cards = new Map();
+    state.communities.forEach((c) => {
+      const small = getCommunityMemberCount(c) <= BIG_COMMUNITY;
+      (communityPostsByCommunity[c.id] || []).concat(communityActivityByCommunity[c.id] || []).forEach((it) => {
+        const e = it.entry, by = it.member.userId;
+        if (e.activityMessage) return;
+        // Your day sits on your day in each community, so the same words on the same day are one card.
+        const key = e.activityAnchor ? JSON.stringify([by, e.activityDate, feedWords(it), e.photoPath]) : String(e.id);
+        const had = cards.get(key), near = e.userId === "me" || !!(blockedPeople && (small || profilePostAuthors[by]));
+        // Everyone gets the same one of them, so its likes and comments are all in one place.
+        const first = had && String(had.entry.id) <= String(e.id) ? had : it;
+        cards.set(key, { ...first, ids: [...new Set([...(had?.ids || []), String(e.id)])], places: (had?.places || []).concat(c), near: near || !!had?.near });
+      });
+    });
+    // Posted to a community and to friends: if you can see both, the friends one is enough.
+    const twins = new Set(shared.map((p) => String(p.entry.sharedFrom || "")));
+    const alsoShared = (card) => card.ids.some((id) => twins.has(id)) || (card.entry.activityAnchor && shared.some((p) =>
+      p.member.userId === card.member.userId && feedWords(p) === feedWords(card) && (p.entry.activity || []).some((a) => a?.kind === "statcard" && a.date === card.entry.activityDate)));
+    return [...cards.values()].filter((card) => card.near && !alsoShared(card));
+  }
+  // What someone did that day in the communities a card names, added up the way Activity adds it up.
+  function dayProgress(places, userId, date) {
+    const rows = new Map();
+    places.forEach((c) => {
+      const sums = {};
+      state.communityEntries.forEach((e) => { if (e.communityId === c.id && e.userId === userId && entryDateKey(e) === date && e.amount > 0) sums[e.ruleId] = (sums[e.ruleId] || 0) + e.amount; });
+      (c.system.rules || []).map(scoring.normalizeRule).forEach((rule) => {
+        const key = ruleActivityKey(rule);
+        if (sums[rule.id] > (rows.get(key)?.amount || 0) && rule.simpleStyle !== "penalty") rows.set(key, progressItem(rule, sums[rule.id], rule.dailyTarget));
+      });
+    });
+    return Array.from(rows.values());
+  }
+
   function renderCommunityFeed() {
     if (!els.communityFeed) return;
-    // Friends = deliberate SHARED posts only (CLAUDE.md): posts with a PROFILE target from people I
-    // follow + my own, plus the frozen legacy profile_posts archive. Logs live in each world's
-    // Activity — no community-target posts and no bare-log lines/bundles here any more.
-    const followedPosts = followedPostItems || [];
-    const myPosts = myProfilePostItems || [];
-    const legacyProfileItems = (feedProfilePosts || []).map((p) => buildFeedItemForProfilePost(p, profilePostAuthors[p.user_id])).filter(Boolean);
+    const said = (it) => !!(it.entry.photoPath || feedWords(it));   // words and/or a photo, never a bare log
+    const legacy = (feedProfilePosts || []).map((p) => buildFeedItemForProfilePost(p, profilePostAuthors[p.user_id])).filter(Boolean);
+    const shared = (myProfilePostItems || []).concat(followedPostItems || [], legacy).filter(said);
     const seen = new Set();
-    const rawItems = myPosts
-      .concat(followedPosts, legacyProfileItems)
-      .filter((it) => !!(it.entry && (it.entry.photoPath || (it.entry.message && String(it.entry.message).trim()))))   // words and/or a photo — never a bare log
+    const all = shared.concat(communityFeedItems(shared).filter(said))
       .filter((it) => {
-        const k = (it.entry && (it.entry.postId || it.entry.id)) || "";
-        if (!k) return true;
-        if (seen.has(k)) return false;
+        const k = String(it.entry.id);
+        if (seen.has(k) || blockedPeople?.has(String(it.member.userId))) return false;
         seen.add(k); return true;
       })
       .sort((a, b) => String(b.when || "").localeCompare(String(a.when || "")));
-    feedItems = rawItems.slice(0, 20);
+    feedItems = all.slice(0, feedShown).map((it) => it.entry.activityAnchor ? { ...it, entry: { ...it.entry, activity: dayProgress(it.places, it.entry.userId, it.entry.activityDate) } } : it);
 
     const drafts = captureFeedDrafts(els.communityFeed);
     els.communityFeed.hidden = false;
     els.communityFeed.innerHTML = feedItems.length
       ? `<div class="community-feed-list">${feedItems.map(renderFeedPost).join("")}</div>
-        <div class="fd-end"><span aria-hidden="true">${svgIcon("check", "")}</span><strong>You’re all caught up</strong><button type="button" data-feed-tab="discover">See what others are doing</button></div>`
+        ${all.length > feedShown ? `<button type="button" class="td-all" data-feed-older>Show earlier${svgIcon("chevron-down", "icon-sm")}</button>`
+          : `<div class="fd-end"><span aria-hidden="true">${svgIcon("check", "")}</span><strong>You’re all caught up</strong><button type="button" data-feed-tab="discover">See what others are doing</button></div>`}`
       : emptyState(
-          "Posts from your friends show up here. Add a few people, or go first.",
+          "Posts from your friends and communities show up here. Add a few people, or go first.",
           { label: "Find friends", action: "find-friends", icon: "users" },
           { label: "See what others are doing", action: "discover" });
     bindEntryPhotos(els.communityFeed);
@@ -9650,6 +9703,22 @@
   const FEED_COMMENT_SVG = `<svg data-ic="message" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-8.5 8.5 8.5 8.5 0 0 1-3.8-.9L3 21l1.9-5.7A8.38 8.38 0 0 1 4 11.5 8.5 8.5 0 0 1 12.5 3 8.38 8.38 0 0 1 21 11.5z"/></svg>`;
   const FEED_SHARE_SVG = `<svg data-ic="send" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 2 11 13M22 2l-7 20-4-9-9-4 20-7z"/></svg>`;
 
+  // The top of a card: who it is (tap for their profile), then where it was posted (tap for the
+  // community) and when. Two buttons that share the space, never one inside the other.
+  function feedHeadHtml(item, nameHtml, from = "") {
+    const rel = window.PointwellSignals?.formatRelativeTime?.(item.when, Date.now()) || "";
+    const when = escapeHtml(!rel || rel === "just now" ? rel : rel + " ago");
+    const names = (item.places || (item.community ? [item.community] : [])).map((c) => state.communities.some((mine) => mine.id === c.id)
+      ? `<button type="button" class="ig-world-link" data-feed-community="${escapeHtml(String(c.id))}">${escapeHtml(c.name)}</button>` : `<span class="ig-world-from">${escapeHtml(c.name)}</span>`);
+    const where = names.length ? "in " + (names.length > 1 ? names.slice(0, -1).join(", ") + " and " : "") + names[names.length - 1] : from;
+    const authorId = String(item.member.userId || ""), tap = item.entry.userId !== "me" && authorId && authorId !== "me";
+    const who = renderAvatar({ className: "member-avatar", name: item.member.name, color: item.member.color || "#355d91", avatarUrl: item.member.avatarUrl }) + nameHtml;
+    return `<div class="ig-who">
+          ${tap ? `<button class="ig-author" type="button" data-feed-author="${escapeHtml(authorId)}" aria-label="View ${escapeHtml(item.member.name || "Member")}'s profile">${who}</button>` : `<div class="ig-author ig-author-static">${who}</div>`}
+          <span class="ig-head-sub">${[where, when].filter(Boolean).map((x) => `<span>${x}</span>`).join("")}</span>
+        </div>`;
+  }
+
   // A bundled session: "{Name} logged N things" + a chip per activity + the session's total points.
   // Represented by its newest entry, so data-feed-entry / social / delegation all keep working —
   // like + comment attach to that entry exactly as they would on a lone card.
@@ -9658,19 +9727,8 @@
     const entryId = String(entry.id);
     const name = escapeHtml(item.member.name || "Member");
     const bundle = item.bundle;
-    const rel = (window.PointwellSignals && typeof window.PointwellSignals.formatRelativeTime === "function")
-      ? (window.PointwellSignals.formatRelativeTime(item.when, Date.now()) || "") : "";
-    const relText = rel === "just now" || !rel ? (rel || "") : rel + " ago";
-    const sub = [item.community ? `<button type="button" class="ig-world-link" data-feed-community="${escapeHtml(String(item.community.id))}">${escapeHtml(item.community.name)} ›</button>` : "", escapeHtml(relText)].filter(Boolean).join(" · ");
     const canSocial = signalsReady() && isDbEntryId(entry.id);
     const social = feedSocialFor(entryId);
-    const isMe = entry.userId === "me";
-    const authorId = item.member && item.member.userId ? String(item.member.userId) : "";
-    const authorTap = !isMe && authorId && authorId !== "me";
-    const authorOpen = authorTap
-      ? `<button class="ig-author" type="button" data-feed-author="${escapeHtml(authorId)}" aria-label="View ${name}'s profile">`
-      : `<div class="ig-author ig-author-static">`;
-    const authorClose = authorTap ? `</button>` : `</div>`;
     const pts = numberOrDefault(bundle.points, 0);
     const ptsChip = pts ? `<span class="ig-bundle-pts">${escapeHtml(formatPoints(pts))} pts</span>` : "";
     const chips = bundle.parts.map((p) =>
@@ -9689,13 +9747,7 @@
     return `
       <article class="ig-card ig-bundle-card" data-feed-entry="${escapeHtml(entryId)}">
         <div class="ig-card-header">
-          ${authorOpen}
-            ${renderAvatar({ className: "member-avatar", name: item.member.name, color: item.member.color || "#355d91", avatarUrl: item.member.avatarUrl })}
-            <div class="ig-head-main">
-              <p class="ig-bundle-line"><strong>${name}</strong> <span>logged ${bundle.count} things</span></p>
-              <span class="ig-head-sub">${sub}</span>
-            </div>
-          ${authorClose}
+          ${feedHeadHtml(item, `<span class="ig-head-name">${name} <span class="ig-bundle-line">logged ${bundle.count} things</span></span>`)}
           ${ptsChip}
         </div>
         <div class="ig-bundle-chips">${chips}</div>
@@ -9721,14 +9773,10 @@
     // Community-entry cards compute points from the rule; a unified POST carries its per-target
     // rollup in item.points (no single rule). Profile/legacy posts have neither → 0.
     const points = item.rule ? scoring.calculateRule(item.rule, entry.amount).totalPoints : (numberOrDefault(item.points, 0));
-    const rel = (window.PointwellSignals && typeof window.PointwellSignals.formatRelativeTime === "function") ? (window.PointwellSignals.formatRelativeTime(item.when, Date.now()) || "") : "";
-    const relText = rel === "just now" || !rel ? (rel || "") : rel + " ago";
-    // Profile posts have no community → sub is just the relative time; community posts show "Name · time".
     // A post SHARED from a world carries its stat-card snapshot in `activity` (kind 'statcard').
     const feedActs = (entry.kind === "post" && Array.isArray(entry.activity)) ? entry.activity : [];
     const statCard = feedActs.find((a) => a && a.kind === "statcard" && a.world) || null;   // no world = only carries the check-ins
-    const fromWorld = (statCard && !item.community) ? `<span class="ig-world-from">from ${escapeHtml(String(statCard.world || "a world"))}</span>` : "";
-    const sub = [item.community ? `<button type="button" class="ig-world-link" data-feed-community="${escapeHtml(String(item.community.id))}">${escapeHtml(item.community.name)} ›</button>` : fromWorld, escapeHtml(relText)].filter(Boolean).join(" · ");
+    const fromWorld = statCard ? `<span class="ig-world-from">from ${escapeHtml(String(statCard.world))}</span>` : "";
     const goal = item.rule ? goalAmountForRule(item.rule) : 0;
     const milestone = goal > 0 && numberOrDefault(entry.amount, 0) >= goal;
     // A post upgraded from a wearable sync keeps a small "via Fitbit" badge.
@@ -9778,7 +9826,7 @@
     let tagHtml = "";
     if (item.rule) {
       tagHtml = `<span class="ig-tag">${ruleIconSvg(item.rule, "icon-xs")} ${escapeHtml(item.rule.label)} ${escapeHtml(formatSigned(points))}</span>`;
-    } else if (entry.kind === "post" && points) {
+    } else if (entry.kind === "post" && points && !(item.places?.length > 1)) {   // it scores differently in each
       tagHtml = `<span class="ig-tag">${escapeHtml(formatSigned(points))}</span>`;
     }
     const affinityHtml = (isDiscover && item.discover.reason)
@@ -9828,7 +9876,7 @@
           ${authorClose}
           ${worldsNote}
           ${viaBadge}
-          <span class="ig-activity-time">${escapeHtml(rel === "just now" ? rel : rel)}</span>
+          <span class="ig-activity-time">${escapeHtml(window.PointwellSignals?.formatRelativeTime?.(item.when, Date.now()) || "")}</span>
         </article>
       `;
     }
@@ -9836,13 +9884,7 @@
     return `
       <article class="ig-card${milestone ? " is-milestone" : ""}" data-feed-entry="${escapeHtml(entryId)}">
         <div class="ig-card-header">
-          ${authorOpen}
-            ${renderAvatar({ name: item.member.name, color: item.member.color || "#355d91", avatarUrl: item.member.avatarUrl })}
-            <div class="ig-head-main">
-              <span class="ig-head-name">${name}</span>
-              <span class="ig-head-sub">${sub}</span>
-            </div>
-          ${authorClose}
+          ${feedHeadHtml(item, `<span class="ig-head-name">${name}</span>`, fromWorld)}
           ${viaBadge}
           ${isDiscover ? affinityHtml : tagHtml}
           ${menuHtml}
@@ -10087,6 +10129,7 @@
     }
     const worldBtn = event.target.closest("[data-feed-community]");
     if (worldBtn) { worldBackView = "feed"; openWorldCommunity(worldBtn.dataset.feedCommunity); return; }
+    if (event.target.closest("[data-feed-older]")) { feedShown += FEED_PAGE; renderActiveFeed(); return; }
     const replyBtn = event.target.closest("[data-feed-reply-to]");
     if (replyBtn) {
       // Reply = prefill "@name " in that post's comment box and focus it.
@@ -10122,8 +10165,9 @@
     const delBtn = event.target.closest("[data-feed-delete]");
     if (delBtn) {
       const delItem = feedItemById(String(delBtn.dataset.feedDelete));
-      let copy = delItem && delItem.activity ? activityDeleteCopy(delItem) : null;
-      if (!copy && delItem && delItem.entry && delItem.entry.sharedFrom) copy = { title: "Delete this Feed post?", body: "Your check-ins, points and the comments in the community all stay.", toast: "Post deleted" };
+      let copy = delItem ? activityDeleteCopy(delItem) : null;
+      if (copy && !delItem.activity) copy = { ...copy, title: "Delete this post?", toast: "Post deleted" };   // the same day, from the Feed
+      if (!copy && delItem && delItem.entry && delItem.entry.sharedFrom) copy = { title: "Delete this post?", body: "What you posted in the community stays, with its comments. So do your check-ins and points.", toast: "Post deleted" };
       openDeletePostConfirm(delBtn.dataset.feedDelete, copy);
       return;
     }
@@ -10271,10 +10315,10 @@
     render();
   }
 
-  let myProfilePostItems = [];           // MY profile-target posts (the Friends feed = followed + me)
+  let myProfilePostItems = [];           // MY profile-target posts (For you has mine too)
   let mySharedPosts = {};                // Activity post id -> the Feed post id made from it (shared_from)
 
-  // My own profile-target posts: the Friends feed includes me, and shared_from tells each Activity
+  // My own profile-target posts: For you includes me, and shared_from tells each Activity
   // item / tile whether its day is already on the Feed. One read; also refreshed after a share.
   let profilePostRead = 0;
   async function loadMyProfilePosts() {
@@ -10530,9 +10574,9 @@
     const canDelete = isMe && a.anchor && isDbEntryId(id) && (a.kind === "message" || hasNote);
     const delLabel = (entry.activityAnchor || entry.activityMessage) ? (a.kind === "message" ? "Delete message" : "Delete note") : "Delete post";
     const delBtn = canDelete ? `<button type="button" class="act-btn act-del" data-feed-delete="${escapeHtml(id)}" aria-label="${delLabel}">${svgIcon("trash", "icon-xs")}</button>` : "";
-    // Mine and on the feed too: a tick that opens it there.
+    // Mine, and posted to friends (or everyone) too: a tick that opens it.
     const feedId = isMe && canReact ? mySharedPosts[id] || (entry.hasProfileTarget ? id : "") : "";
-    const feedTick = feedId ? `<button type="button" class="act-btn act-share is-on" data-act-open-feed="${escapeHtml(feedId)}" aria-label="Open the feed post">On the feed ✓</button>` : "";
+    const feedTick = feedId ? `<button type="button" class="act-btn act-share is-on" data-act-open-feed="${escapeHtml(feedId)}" aria-label="Open your post to ${feedWho()}">Posted to ${feedWho()} ✓</button>` : "";
     return `
       <article class="act-item${a.kind === "message" ? " is-message" : ""}${activityHighlightId === id ? " is-highlight" : ""}" data-feed-entry="${escapeHtml(id)}" data-act-item="1">
         <div class="act-head">
@@ -10651,7 +10695,7 @@
     // A plain post that targets this world (the + composer) keeps the default dialog: deleting it
     // cascades the community_entries it logged, so "your points stay" would be false there.
     if (!item.entry.activityAnchor && !item.entry.activityMessage) return null;
-    const msg = item.activity.kind === "message";
+    const msg = item.entry.activityMessage;
     return {
       title: msg ? "Delete this message?" : "Delete your note?",
       body: msg ? "This removes the message and its comments. Your logs and points stay." : "This removes your note and photo for the day, and the comments on it. Your logs and points stay.",
@@ -10709,7 +10753,7 @@
     const out = dayIsOut([t.id], todaysProgress(t.id));
     const button = (attr, on, label) => `<button type="button" class="wt-note-btn wt-share-btn${on ? " is-on" : ""}" ${attr}>${on ? "" : FEED_SHARE_SVG}${label}</button>`;
 
-    return `${peek}<div class="wt-row2">${out.in.length ? button(`data-wt-activity data-wt-post="${escapeHtml(myDayIn(t.id).id)}"`, true, "In the community ✓") : ""}${out.feed ? button(`data-wt-onfeed="${escapeHtml(out.feed)}"`, true, "On the feed ✓") : ""}${out.in.length && out.feed ? "" : button("data-wt-share", false, "Post your day")}</div>`;
+    return `${peek}<div class="wt-row2">${out.in.length ? button(`data-wt-activity data-wt-post="${escapeHtml(myDayIn(t.id).id)}"`, true, "Posted here ✓") : ""}${out.feed ? button(`data-wt-onfeed="${escapeHtml(out.feed)}"`, true, `Posted to ${feedWho()} ✓`) : ""}${out.in.length && out.feed ? "" : button("data-wt-share", false, "Post your day")}</div>`;
   }
   // One batched read: the newest comment on each of MY day anchors today (+ legacy comments on my
   // entries today), cached for the tiles. Runs after posts load, after a bell change, after I comment.
@@ -10936,7 +10980,7 @@
           <button type="button" class="act-tool${d.attach ? " is-on" : ""}" data-act-attach aria-pressed="${d.attach ? "true" : "false"}">${d.attach ? "✓ " : ""}Attach today’s logs</button>
         </div>
         <div class="act-audience-actions">
-          <button type="button" class="act-other" data-act-audience>Post to the feed too</button>
+          <button type="button" class="act-other" data-act-audience>Post to ${feedWho()} too</button>
           <button type="button" class="act-post" data-act-post${activityPosting || (!d.text.trim() && !d.photo) ? " disabled" : ""}>${activityPosting ? "Posting…" : "Post here"}</button>
         </div>
         ${d.error ? `<div class="act-msg is-err" role="alert">${escapeHtml(d.error)}</div>` : ""}
@@ -11009,6 +11053,7 @@
     const had = String((row ? row.caption : loaded?.message) || ""), patch = {};
     if (text && !(once && (had === text || had.endsWith("\n" + text)))) patch.caption = had ? had + "\n" + text : text;
     if (photoPath) patch.photo_path = photoPath;
+    if (Object.keys(patch).length) patch.activity = [{ kind: "posted", at: new Date().toISOString() }];   // when, for the Feed
     const saved = Object.keys(patch).length ? await S.updatePost(made.id, uid, patch) : null;
     return saved?.error ? { error: saved.error } : { id: String(made.id) };
   }
@@ -13207,7 +13252,7 @@
     // block (CSS squares the header bottom + shares its surface, so there's no gap or card edge between).
     if (!posts.length) {
       return `<section class="profile-section profile-posts-section pw-blank">
-        ${svgIcon("camera")}${isOwnProfile ? `<strong>Your posts</strong>What you post to the feed shows here too.
+        ${svgIcon("camera")}${isOwnProfile ? `<strong>Your posts</strong>What you post to ${feedWho()} shows here too.
           <button type="button" class="pw-compose-btn" data-profile-new-post>${svgIcon("plus", "icon-sm")}New post</button>` : "No posts yet."}
       </section>`;
     }
@@ -19556,7 +19601,7 @@
     if (state.activeView === "dashboard") render();
     await Promise.all([
       loadChallengesFromDb(), loadContestsFromDb(), loadCommunityPosts(),
-      loadFollowedProfilePosts(request), loadMyProfilePosts(), refreshTimers(), saveTrackerCheckins(), loadNudgeable()
+      loadFollowedProfilePosts(request), loadMyProfilePosts(), loadBlocked(), refreshTimers(), saveTrackerCheckins(), loadNudgeable()
     ]);
     if (communityRefreshPending !== request || state.account?.userId !== request.uid) return;
     if (state.catchUp?.devices.some((d) => d.noRule)) runCatchUp();   // offered before your communities had loaded
@@ -19564,8 +19609,13 @@
     render();
   }
 
-  // Unified posts targeted at my communities → the world / community feed. ONE batched query (no
-  // N+1), grouped by community. Author identity resolves from each community's members.
+  async function loadBlocked() {
+    const uid = state.account?.userId, ids = signalsReady() && uid ? await window.PointwellSignals.fetchBlocked(uid) : null;
+    if (ids && state.account?.userId === uid) blockedPeople = new Set(ids.map(String));
+  }
+
+  // Unified posts targeted at my communities → Activity, and For you. ONE batched query (no N+1),
+  // grouped by community. Author identity resolves from each community's members.
   let communityPostRead = 0;
   async function loadCommunityPosts() {
     const read = ++communityPostRead;
@@ -19585,9 +19635,11 @@
         if (!r || !r.post) return;
         const item = buildFeedItemForPost(r.post, null, { communityId: r.communityId, points: r.points });
         if (!item) return;
-        // kind 'activity' = a member's day anchor, 'message' = a note posted inside the world: the
-        // world's Activity tab ONLY. Feed reads profile targets separately.
+        // kind 'activity' = a member's day, 'message' = a note from the message box (Activity only).
         if (r.post.kind === "activity" || r.post.kind === "message") {
+          // The day may be older than the words: a like can start it before you post it.
+          const at = Date.parse(item.entry.activity.find((a) => a?.kind === "posted")?.at);
+          if (at > Date.parse(item.when) && at < Date.now() + 6e4) item.when = item.entry.timestamp = new Date(at).toISOString();
           item.entry.activityAnchor = r.post.kind === "activity";
           item.entry.activityMessage = r.post.kind === "message";
           item.entry.activityDate = r.post.activity_date || "";
@@ -19600,7 +19652,7 @@
     refreshActivityTileComments();
   }
 
-  // Pull the profile posts of people I follow for the Friends feed. profileFollowing (a SECURITY
+  // Pull the profile posts of my friends and the people I follow for For you. profileFollowing (a SECURITY
   // DEFINER read of my follow graph) gives both the author ids AND their name/avatar (profiles RLS
   // is self-only, so this is how a followed author is identified). RLS on profile_posts then
   // returns only the posts I'm allowed to see (public, or private-but-approved-follower).
@@ -19641,7 +19693,7 @@
         });
       }
       // Legacy profile_posts (frozen pre-Phase-2 archive) — kept as a deduped fallback so old posts
-      // don't vanish from the Friends feed.
+      // don't vanish from For you.
       if (typeof window.PointwellSignals.fetchFollowedProfilePosts === "function") {
         const legacy = (await window.PointwellSignals.fetchFollowedProfilePosts(ids, 40)) || [];
         if (communityRefreshPending === request && state.account?.userId === uid) feedProfilePosts = legacy;

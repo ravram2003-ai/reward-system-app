@@ -34,11 +34,11 @@ Do it once at desktop width and once at ~390px (phone).
 - [ ] Tapping a check-in's name opens the log sheet; another amount, "Not today" and removing an entry all work.
 - [ ] "+" → pick a check-in → "Log <check-in>" logs it.
 - [ ] "+" with only words or a photo (no check-in) asks who sees it: nothing is chosen for you and nothing posts until you choose.
-- [ ] A log updates the standings and shows in that community's Activity — never the Feed.
+- [ ] A log updates the standings and shows in that community's Activity. On its own it never reaches anyone's Feed.
 - [ ] A done / not done check-in has a round tick: tap fills it, tap again takes it back (toast: Removed …). An amount shows a bar and a "+ amount" button.
-- [ ] "+" → pick a community check-in → type words: "Who sees it?" lists only that community (on) and Feed (off); the button names who. A goal offers only Feed, and says only you can see the note.
+- [ ] "+" → pick a community check-in → type words: "Who sees it?" lists only that community (on), then My friends (off; "Anyone" on a public account); the button names who. A goal offers only friends, and says only you can see the note.
 - [ ] Coach: say something that counts in several places → each is a chip, all on. Tap some off (or type "just <name>", "everywhere") → only the ones left on are logged; none on → can't log. ✕ takes a check-in out.
-- [ ] Coach → Log & post opens the post page with only the communities you left on (on) and Feed (off).
+- [ ] Coach → Log & post opens the post page with only the communities you left on (on) and friends (off).
 - [ ] Coach says who you're just behind or ahead of, once a day per person, and never with its reminders off.
 
 ## Edit and post your day
@@ -47,12 +47,12 @@ Do it once at desktop width and once at ~390px (phone).
 - [ ] A hidden check-in is gone from Today and the community page but can still be logged from "+".
 - [ ] "+" has no Edit and no suggestions: the box, Choose a check-in, then Make it a post (optional).
 - [ ] Every community and goal shows its picture or a colored badge on Communities, "+", Edit and "Who sees it?". Settings → Add a picture changes it everywhere.
-- [ ] Finish a community's check-ins on its page → "Post your day" opens the post page: its progress card on top, today's check-ins from there, community on, Feed off. Nothing posts without words or a photo. Back and ✕ return to the same spot on its page.
-- [ ] Post it to the community only → "In the community ✓" and "Post your day" is still there. Tap it: only the Feed is offered, on, with your words. Then both ticks, no button. One item in Activity (your day, with the words on it), one post on the Feed.
-- [ ] The other way round (Feed first, then the community) works the same.
-- [ ] A check-in you took off isn't on the feed post. Add progress puts it back.
-- [ ] Finish Up next → "Post your day": every community today's check-ins count in is on, Feed off. Check-ins that are on another of today's day posts there aren't sent again.
-- [ ] Make one part fail (block `share_to_feed` in DevTools) and post to both → "Posted to … It didn't reach the feed." with Try again, which sends only that part. Fail everything → you stay on the page with your words.
+- [ ] Finish a community's check-ins on its page → "Post your day" opens the post page: its progress card on top, today's check-ins from there, community on, friends off. Nothing posts without words or a photo. Back and ✕ return to the same spot on its page.
+- [ ] Post it to the community only → "Posted here ✓" and "Post your day" is still there. Tap it: only friends are offered, on, with your words. Then both ticks, no button. One item in Activity (your day, with the words on it), one post for friends.
+- [ ] The other way round (friends first, then the community) works the same.
+- [ ] A check-in you took off isn't on the post for friends. Add progress puts it back.
+- [ ] Finish Up next → "Post your day": every community today's check-ins count in is on, friends off. Check-ins that are on another of today's day posts there aren't sent again.
+- [ ] Make one part fail (block `share_to_feed` in DevTools) and post to both → "Posted to Dawn Patrol. Posting to friends didn't work." with Try again, which sends only that part. Fail everything → you stay on the page with your words.
 - [ ] The message after a log stays about 8 seconds when you moved up, finished your list or a community, or everyone is in. Post on it opens your day there when you just finished, else that one check-in.
 
 ## Timer, and watch or band
@@ -71,11 +71,17 @@ Do it once at desktop width and once at ~390px (phone).
 - [ ] Advanced scoring opens from Edit check-ins and Back returns to the same page.
 
 ## Feed
-- [ ] Friends tab shows SHARED posts only (yours + people you follow); like + comment work inline. No bare logs.
-- [ ] A community's Activity has no "Post to feed" button. Your day there shows "On the feed ✓" once it's on the Feed, and a tap opens that post. Older posts with a progress card still show it.
-- [ ] Friends tab includes posts from friends you don't follow, right after a fresh load.
-- [ ] Discover tab loads with public shared posts (may be empty if none — that's expected).
-- [ ] The box at the top opens the composer with Feed already chosen; the button says "Post to feed" and the row says who sees it (private account: only friends; public: anyone). A post with only words shows under Posts on your profile.
+- [ ] For you shows posts from you, friends, people you follow, and your communities; like + comment work inline. No bare logs, no plain notes from a community's message box. A note with "Attach today's logs" on does show.
+- [ ] A community post says "in <community> · 24m ago". The name opens the community; the picture or name opens the person. With two communities it names both and is one card.
+- [ ] Three accounts: A and B in the same small community, not friends; C is A's friend and not in it. (1) A posts to the community: B sees it in For you, C sees it nowhere (For you, Discover, A's profile). (2) A posts to friends, private account: C sees it, B doesn't. (3) A posts to both: B and C each see it once. Make A and B friends: B still sees it once.
+- [ ] B comments and likes from the Feed → the same comment and like are in the community's Activity, and the other way round.
+- [ ] A community of more than 20 people: a post from someone who isn't your friend (and you don't follow) stays out of For you but is in its Activity.
+- [ ] Block someone, or leave a community → their or its posts are gone from For you.
+- [ ] Deleting your community post from the Feed takes it out of Activity too (all of them when it went to several). Your logs and points stay.
+- [ ] A community's Activity has no post button on your items. Your day there shows "Posted to friends ✓" once friends have it, and a tap opens that post. Older posts with a progress card still show it.
+- [ ] For you includes posts from friends you don't follow, right after a fresh load.
+- [ ] Discover tab loads with public shared posts (may be empty if none, that's expected). A community-only post never shows there.
+- [ ] The box at the top opens the post page with friends already chosen; the button says "Post to friends" ("Post to everyone" on a public account). A post with only words shows under Posts on your profile.
 - [ ] Add progress there: pick something from today or type something new → it shows on the post, and the new one is logged once.
 - [ ] Tapping a post author opens their profile.
 

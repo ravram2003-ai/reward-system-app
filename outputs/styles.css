@@ -6346,9 +6346,7 @@ label { font-weight: var(--w-semi); }
 
 .ig-card.ig-bundle-card { padding: 13px; }
 .ig-bundle-card .ig-card-header { padding: 0; margin-bottom: 11px; }
-.ig-bundle-line { margin: 0; font-size: 0.84rem; color: var(--ink); line-height: 1.3; }
-.ig-bundle-line strong { font-weight: 600; }
-.ig-bundle-line span { color: var(--muted); }
+.ig-bundle-line { font-weight: 400; color: var(--muted); }
 .ig-bundle-pts {
   flex: 0 0 auto; align-self: flex-start;
   font-size: 0.7rem; color: var(--accent-strong);
@@ -6486,7 +6484,7 @@ button.challenge-duel-side:focus-visible {
 .notif-milestone b { color: #7ee0a8; font-weight: 700; }
 .wp-cheer.small { flex: 0 0 auto; min-height: 32px; padding: 5px 10px; font-size: 0.68rem; }
 
-.ig-world-link { background: none; border: 0; padding: 0; font: inherit; color: #7ee0a8; font-weight: 700; cursor: pointer; }
+.ig-world-link { background: none; border: 0; padding: 0; font: inherit; color: #7ee0a8; font-weight: 700; text-align: left; cursor: pointer; }
 .ig-world-link:hover { text-decoration: underline; }
 .ig-name-link { background: none; border: 0; padding: 0; font: inherit; font-weight: 700; color: #eaf2ee; cursor: pointer; margin-right: 5px; }
 .ig-name-link:hover { color: #7ee0a8; }
@@ -6647,7 +6645,7 @@ button.act-author { cursor: pointer; min-height: 40px; }
 .wt-share-btn svg { width: 14px; height: 14px; flex: 0 0 auto; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .wt-share-btn.is-on { background: #0c1310; border-color: #2a5a45; }
 .ig-statcard { margin: 0 14px; }
-.ig-world-from { color: #7ee0a8; }
+.ig-world-from { color: var(--text-soft); font-weight: 600; }   /* green is for names you can tap */
 
 .sidebar .pw-brand { flex: 0 0 auto; font-size: 19px; gap: 6px; }
 .sidebar .pw-brand i { width: 27px; height: 25px; }
@@ -7019,6 +7017,16 @@ button.act-author { cursor: pointer; min-height: 40px; }
 .ig-card-header .member-avatar { width: 42px; height: 42px; border-radius: 50%; object-fit: cover; }
 .ig-card-header .ig-head-name { font-size: .9375rem; font-weight: 660; color: var(--text); }
 .ig-card-header .ig-head-sub { font-size: .8125rem; color: var(--text-soft); }
+/* Who, and where it was posted: two buttons in one space. The first fills it, the second sits on its lower line. */
+.ig-who { display: grid; grid-template: 22px minmax(20px, auto) / 42px minmax(0, 1fr); column-gap: 10px; flex: 1 1 auto; min-width: 0; }
+.ig-who .ig-author { grid-area: 1 / 1 / 3 / 3; align-items: flex-start; }
+.ig-who .ig-head-name { flex: 1 1 auto; min-width: 0; line-height: 22px; }
+/* Place, then time. The dot between them sits in the time's own gap, and is cut off when the time starts a second line. */
+.ig-who .ig-head-sub { grid-area: 2 / 2; z-index: 1; display: flex; flex-wrap: wrap; margin-left: -14px; clip-path: inset(-14px -14px -14px 14px); overflow: visible; white-space: normal; line-height: 1.4; pointer-events: none; }
+.ig-who .ig-head-sub > span { position: relative; min-width: 0; padding-left: 14px; }
+.ig-who .ig-head-sub > span + span { flex: none; }
+.ig-who .ig-head-sub > span + span::before { content: "·"; position: absolute; left: 5px; }
+.ig-who .ig-world-link { padding: 11px 4px; margin: -11px -4px; line-height: inherit; vertical-align: baseline; pointer-events: auto; }
 .ig-card-header :is(.ig-tag, .ig-affinity) { font-size: .75rem; }
 .ig-card .ig-menu { width: 40px; height: 40px; }
 .ig-card .ig-textbody p { font-size: 1.0625rem; line-height: 1.5; color: #eaf5f0; }

@@ -112,7 +112,7 @@ repeat them and the app stays consistent.
   **Post your day**, the box on Feed (New post on your profile), and a community's message box. Each opens it with the right things on;
   Back and ✕ return you to where you were.
 - **Post your day** (`postDay`) shows when you finish Up next or a community's check-ins. Today's check-ins are on it (✕ takes one off, Add progress
-  puts it back). For one community its progress card is on top (`dayCard`, a snapshot kept on the feed post). The communities start on, the Feed off.
+  puts it back). For one community its progress card is on top (`dayCard`, a snapshot kept on the feed post). The communities start on, friends off.
   In a community the words and photo go **on your day** in its Activity (`addToMyDay`), never as a second item beside it. Whoever has it already
   isn't offered again: the button stays to add the other side, with your words filled in, and is gone when both have it (`dayIsOut`).
 - **When only part of a post goes through** (`sendPost`), the message says who it didn't reach and **Try again** sends only that part. If nothing
@@ -125,7 +125,7 @@ repeat them and the app stays consistent.
   Points or one measure (steps, sleep…), and Today / This week / Month / All time. Live matches are in Compete and Trends open
   from your numbers, so don't put either back in Standings. Activity = every member's logs merged per person per day + messages / photos / notes, with
   likes and comments. Members only (RLS). Logging never creates a post; the day "anchor" post is
-  created on demand (ensure_activity_post). Nothing in Activity appears in the main Feed. Members
+  created on demand (ensure_activity_post). Its members also see its posts in their Feed (see Feed). Members
   has Add friend. A personal goal opens the same page without the social tabs.
 - **Compete** = one board (`competeBoardHtml`), shown as each community's tab and on its own page behind
   the swords on the Communities page, where it covers all of them: what's waiting for an answer, what's live, start one, past.
@@ -180,17 +180,23 @@ repeat them and the app stays consistent.
 - **"Working on" on a profile** is one line with "See all". You pick what it shows. Until you do: your
   communities, no goals. A private community is only ever shown to its members, and a goal shows its name
   only (`profile_showcase()` decides, not the app).
-- **Feed = deliberate shared posts only** (a post needs a caption and/or photo; a bare log never
-  reaches the Feed). Friends = shared posts from people you follow + you; Discover = public shared
-  posts from accounts you don't follow (ranking unchanged). (Onboarding suggestions fall back to
-  popular when nothing matches; the main Discover feed stays strict.)
+- **Feed** has two tabs, **For you** and **Discover**. A post needs words or a photo, so a bare log never gets there.
+  **For you** = posts from friends and people you follow, and from your communities (`communityFeedItems`): posts, and days someone posted
+  with words or a photo. Never plain check-ins, never plain notes from the message box (a note with "Attach today's logs" on is posting your day,
+  so it shows). In a community of more than 20 people (`BIG_COMMUNITY`), only friends and people you follow. Nothing from anyone you
+  blocked or a community you left. Discover = public shared posts from accounts you don't follow (ranking unchanged). (Onboarding
+  suggestions fall back to popular when nothing matches; Discover stays strict.)
+- **Nothing shows twice in For you.** The same post in several of your communities is one card that names them. Posted to a community and to friends:
+  if you can see both, only the friends one shows. A community post says where it's from, "in Dawn Patrol · 24m ago"; the name opens
+  it, and the person is a separate button (`feedHeadHtml`, never a button inside a button). Its likes and comments are the same ones as in Activity.
+- **A community-only post stays with its members.** Never in Discover, never on your profile for anyone outside it (`can_view_post` decides).
 - **Bell vs Chats:** the bell is for social activity ABOUT you (likes, comments, friend
   requests/accepts, kudos). **Direct messages go to Chats only — never the bell.**
 - **"+" = say it, snap it or choose it.** One box ("I ran 5 km this morning"): it finds check-ins as you type ("car" finds Cardio), AI reads a sentence
   when you ask, and **Scan with AI** reads a photo. Under it **Choose a check-in** opens every one, each once, saying where it counts; from a
   community's page its own come first. Then **Make it a post** (optional): words and a photo. **No suggestions here**: what's left to do is on Today
   ("Don't forget…"). No Edit, and no communities or goals listed. What you pick shows with its amount and an ✕. The main button appears once there is
-  something to do and always says what will happen ("Log Workout", "Post to Dawn Patrol", "Post to feed").
+  something to do and always says what will happen ("Log Workout", "Post to Dawn Patrol", "Post to friends").
   If what you typed fits several check-ins, all are added and you remove the ones you don't want. The old Add Entry page is gone.
 - **Anything you log can become a post:** Post on the toast (your whole day there when it was the last one), or Post your day when you're done.
 - **Coach logs only where you say.** Its card has one row per check-in and a chip per place that counts it (all on;
@@ -198,17 +204,17 @@ repeat them and the app stays consistent.
   There is no "log everywhere" switch.
 - **Coach says where you stand** (`coachRace`): "You're 1 point behind Priya in Dawn Patrol this week. Miles run puts you ahead.", with a button to log it. Once a day
   per person, and off with its other reminders.
-- **Who sees a post:** two kinds of places only. **The community it belongs to** (its members) and **the Feed**
-  (it's on your profile too). The Feed row always says who that is: "Private account: only your friends" or
-  "Public account: anyone can see it". With a check-in, the only communities offered are the ones it counts in,
-  and they start on; the Feed always starts off. Never offer unrelated communities. Words with no check-in: you
-  pick. From the Feed's box: the Feed, and **Add progress** puts something you did on the post: what you logged
+- **Who sees a post:** you pick people, not places. Each community it counts in ("Only its 6 members"), then **My friends** ("Shows in
+  their Feed"), which says **Anyone** on a public account, because that's the truth (`feedRow`). It's on your profile too. The button, the ticks
+  and the message box say the same: "Post to Dawn Patrol", "Post to friends", "Post to everyone" (`feedWho`), never "Post to feed". With a check-in,
+  the only communities offered are the ones it counts in, and they start on; friends start off. Never offer unrelated communities. Words with
+  no check-in: you pick. From the Feed's box: friends, and **Add progress** puts something you did on the post: what you logged
   today, or something new, which is logged when you post. Coach's "Log &
   post" opens this same page. Photos and words live on the post, never on the check-in: a public community's
   check-ins can be read on profiles.
-- **What counts as a post:** Logs live in each community's Activity. A Feed post (also on your profile) is a
-  deliberate share with a caption and/or photo. Posting your day to both makes two linked posts (`shared_from`), each with its own thread (Activity
-  comments never leak). Activity has no post button of its own, only an "On the feed ✓" tick on yours.
+- **What counts as a post:** Logs live in each community's Activity. A post is a deliberate share with words and/or a photo. Posting
+  to a community and to friends makes two linked posts (`shared_from`), each with its own thread (Activity
+  comments never leak). Activity has no post button of its own, only a "Posted to friends ✓" tick on yours.
   On a profile, Photos = pictures, Posts = everything posted there, words included.
 - **Onboarding (4 steps, shown once via `profiles.onboarding_completed`):** Welcome →
   Create profile (name, photo, public/private) → interests (popular + niche + add-your-own

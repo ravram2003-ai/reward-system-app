@@ -26,7 +26,7 @@ Do it once at desktop width and once at ~390px (phone).
 ## Core daily loop
 - [ ] Today has three parts and nothing to manage: the brief, Up next, Your week. No Edit, no "+ New", no switch.
 - [ ] The brief: a short warm headline, then one plain line: yesterday until you log something, then what's done and what's next; "That's everything" (or similar) only when it is. A counter short of its goal says "so far". No numbers badge in it.
-- [ ] The brief shows who you're closest to this week in points (two bars; tap opens that community's Standings) and up to three updates in words: what a friend did and when, with a cheer and a message button (opens the chat; Back returns to Today). No rings on people. With you in and nobody else it says so.
+- [ ] The brief shows who you're closest to this week in points (one bar shared between your face and theirs; tap opens that community's Standings) and up to three updates of two short lines: who and when, then what they did, with a cheer and a message button (opens the chat; Back returns to Today). No rings on people. With you in and nobody else it says so.
 - [ ] Up next: "Don't forget …" names one you haven't started, then three check-ins with a true reason each (days in a row, who did it, puts you ahead of someone, a group streak, "Last time was in July"). One tap logs it everywhere it counts and Undo takes all of it back. A finished one gets its tick, leaves, and the next thing you still have to do takes its place; the other two don't move. When your habits are done: "Your list is done", Post your day, and one bonus below.
 - [ ] Up next is never more than three. "Swap one for something else" trades the least pressing one for the best one not shown, in the same place, says which for which, and Undo puts it back. Keep going: always three, none twice, nothing already done, and it comes round again. After the list is done, "Something else" changes the bonus and the list stays done.
 - [ ] When three show but two finish your list, the line names those two and says the rest is extra.
@@ -115,14 +115,16 @@ Do it once at desktop width and once at ~390px (phone).
 - [ ] Friends: accept/decline a request, Cheer someone who's in, Nudge a friend who isn't (a second time that day says you already did), Message opens the chat. With their "Friends can nudge me" off there is no Nudge button.
 - [ ] A public profile shows Add friend + Follow; a private one is locked with Add friend only.
 - [ ] "You and <name> today" shows both people's progress; tapping a card opens the community.
-- [ ] Your own profile has a small Edit profile and a gear (Settings) beside your picture (Follow/Message hidden); Back returns. No cameras there: your photo and cover change in Edit profile.
+- [ ] Your own profile has a small Edit (Edit profile on a wider screen) and a gear (Settings) beside your picture (Follow/Message hidden); Back returns. Followers, following and communities are on one line; the first two open their lists.
+- [ ] Posts on a profile: words, photo, then when; no name or picture again. A tap opens the post.
+- [ ] No cameras there: your photo and cover change in Edit profile.
 - [ ] "Working on" is one line; See all opens it. Edit profile → Working on: switches choose what shows (goals start off); Cancel keeps the old choice. A private community never shows to someone who isn't in it.
 
 ## Search
 - [ ] Finds people, communities, goals to copy, and your own communities and goals. An invite code finds its community.
 
 ## Communities
-- [ ] Communities tab: a tile per community (also ones hidden from Today) with your place this week, how far you are from the next person, and who checked in last (a friend before someone newer; "now" while their timer runs); tap opens its page, Back returns here; + New at the top makes one; "Find a community" opens search.
+- [ ] Communities tab: a tile per community (also ones hidden from Today) with your place this week, how far you are from the next person, and who checked in last (a friend before someone newer; "now" while their timer runs); tap opens its page, Back returns here; + New at the top makes one; under the tiles, "Find more" beside "Open to join" opens search.
 - [ ] A community's page starts with one line about what someone else did there and when. It moves on by itself through up to six, shows messages and photos too, never you or anyone you blocked, and a tap opens Activity. Someone with a timer on comes first. Leave for a minute and come back: what's new is first, and half a message you were typing is still there. A goal has no such line.
 - [ ] Communities → Edit: drag one onto another and it takes that place (mouse: at once; phone: hold, then drag; a swipe still scrolls). It survives a reload. Tap one → its settings only. Done ends it.
 - [ ] Edit → tap one → What it shows: each choice changes the tile. It starts on My rank. Leaders this week has the top three and always you, with the same points as its page's weekly standings.
@@ -148,7 +150,10 @@ Do it once at desktop width and once at ~390px (phone).
 - [ ] Bottom nav + top-right cluster fit without overlap, and no tab's name is cut off (375, 360 and 320px too).
 
 ## The look
-- [ ] Today: the landscape sits behind the greeting and the first card, lit for the time of day, and every word on it reads easily. The header is clear at the top and turns to glass once you scroll.
+- [ ] Today is one page: the landscape behind the greeting, the brief and the race, then one dark sheet, edge to edge, with Who's in today, Up next and Your week. No boxes inside it, and everything starts on the same left line. On desktop the sheet has two columns.
+- [ ] Tops are short: photos show on a profile's first screen, all four check-ins on a community's page, and the first thing to do on Today, without scrolling. Try 340, 390, 820 and a desktop window.
+- [ ] A busy photo as your cover or a community's picture: the header's icons still read, and its bottom edge fades with no line.
+- [ ] Today: the landscape is lit for the time of day at any width, never repeats, and every word on it reads easily. The header is clear at the top and turns to glass once you scroll.
 - [ ] A community's page and a goal's page open on their own planet in their own color (or their picture), up behind the header; a profile opens on its cover. On desktop the sides fade out, with no hard edge.
 - [ ] Mint only on what's done, on progress, on small links, and on the one main button. In a race or a ranking your bar is mint and the others are grey.
 - [ ] Buttons, switches and chips look the same on every screen: pills; a picked chip is light with dark words. No outlined boxes.

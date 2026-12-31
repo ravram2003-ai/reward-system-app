@@ -49,6 +49,9 @@ repeat them and the app stays consistent.
   Friends are always two separate pages: places and people. There is no Worlds or Build tab. On desktop
   the same tabs sit in the left column and nothing else does (no sidebar widgets). Profile and Friends swapped places on purpose; don't swap them back.
 - **Search** finds people, communities to join, your own communities and goals, and your check-ins (with Log).
+- **Page tops are short.** What you came for shows on the first screen: photos on a profile, your check-ins on a community's page, the first thing to do on
+  Today. A title and its buttons share one line (Communities, Friends, Chats with **New**, a community's name with Invite / Settings / About). No full-width
+  button, tip or count card between the title and the content, and nothing said at the top that's said again right under it.
 - **Communities tab:** where your communities and goals live, and the only place they're listed. A switch, **Communities / Goals** (never "Just me"),
   and under it each one as its own little world: its color (or its picture, and then no badge) in a band at the
   top with your ring for today, and every word below it on a plain dark surface, never on the
@@ -56,20 +59,23 @@ repeat them and the app stays consistent.
   how far to the next person, and who checked in last today, a friend before anyone newer (the default;
   `worldLatest`), leaders this week (top three and always you), who's in, your check-ins, or your week. A
   goal, or a community with nobody else yet, shows your week or your check-ins. Tap = its page. One
-  hidden from Today is still here. **+ New** sits at the top beside Edit; "Find a community"
-  and "Open to join" find others. The small **crossed swords** before Edit open Compete.
+  hidden from Today is still here. **+ New** sits at the top beside Edit. Others are found under your tiles: "Open to join" with **Find more**
+  ("Find a community" when there's nothing to suggest). The small **crossed swords** before Edit open Compete.
 - **Arranging the worlds:** Edit there makes the tiles themselves move (`onWorldPick`). Drag one onto another
   and it takes that place; a mouse picks up at once, a finger holds for a moment so a swipe still scrolls, and
   arrow keys work too. A tap opens that one's settings. No list and no handles on this page.
 - **Today = a summary, nothing to manage.** Three things (`renderWorldGrid`): **the brief**, **Up next**, **Your week**. It covers your
   communities and goals together. No Edit, no "+ New", no list of cards and no switch there: logging lives in "+" and on a
   community's or goal's page, arranging lives on Communities. Don't add another way to add things to Today.
+- **Today is one page, not a stack of boxes.** The greeting, the brief and the race sit on the landscape; under them one dark sheet, edge to edge (`.td-sheet`),
+  holds Who's in today, Up next and Your week with a hairline between two. Everything starts on the same left line. No card inside it. On a wide screen
+  the sheet has two columns, Up next on the right. The empty page ("What are you working on?") keeps its big landscape.
 - **The brief is words, the numbers are apart.** The title says good morning. The brief opens with something short and warm
   about your day ("Keep the momentum up.", "Good start.", "That's everything. Nice work."; `briefYou`, never praise for something
   you haven't done), then one plain line: yesterday until you log something, then what's done, and your days in a row. A counter short of
   its goal is "6,200 steps so far", never "done". Then **the race** (`raceHtml`): whoever is closest to you
-  this week in points, two bars, tap for that community's Standings; nothing when nobody is close. Then **Who's in today** (`newsHtml`): up to three
-  updates in plain words, what a friend did and when, or that they're well ahead of their own last week, each with one tap to cheer and one to message. No rings on
+  this week in points, on one line: your face and points, one bar shared between you (yours is the mint part), theirs. Tap for that community's Standings; nothing when nobody is close. Then **Who's in today** (`newsHtml`): up to three
+  updates, two short lines each (name and when, then what they did, or that they're well ahead of their own last week), each with one tap to cheer and one to message. No rings on
   people there (nobody could tell what they meant), never a points sum, and don't call it "Your people". The app always
   writes it from what's really logged. AI may word your own line better (`wordBrief`: once an hour, five a day, nothing about other people is
   sent) and its words only show while they're still true. There is no separate recap card in Coach.
@@ -183,7 +189,7 @@ repeat them and the app stays consistent.
 - **The timer:** one at a time, kept by the server for communities, running on with the app closed. Its bar sits
   over the tabs on every screen. People in the community see who is at it right now. A very long one asks
   before it counts; you can always count less, never more.
-- **Friends = its own page (in the header), never mixed with Communities.** Requests, who has checked in today, who hasn't, people you may know.
+- **Friends = its own page (in the header), never mixed with Communities.** Requests, who has checked in today (the count is in that title, "4 of 6"), who hasn't, people you may know.
   Each row says in words what they did today or when they last logged.
   One tap to **Cheer** (checked in) or **Nudge** (not yet), one to message. Friends can nudge each other once a day
   unless you switch "Friends can nudge me" off; anyone else needs "Community members can nudge me" on and you
@@ -199,6 +205,9 @@ repeat them and the app stays consistent.
   accepts; you can cheer, nudge and see each other's day). **Follow** is the lighter, one-way option
   on public profiles (you see their posts). Private profiles are **fully locked** (name, avatar and
   "Add friend" only) until the owner accepts. Follower/following counts may show on both.
+- **The top of a profile is small:** a strip of the cover, then the picture with the name, username and streak beside it, a line about them, and the counts on one
+  line ("14 followers  5 following  3 communities"). No box of big numbers. **Posts** there are the words, the photo, then when and what came of it: no name or
+  picture again, it's their page. A person's picture is always a circle, on a private profile too.
 - **Own profile** (the last tab) shows what others see, plus two small buttons beside your picture: **Edit profile** (photo, name, username, bio, cover, what
   shows under "Working on") and a gear for the separate **Settings** page (privacy, nudges, devices, sign out). Your photo and cover are only changed in
   Edit profile, so no cameras on the profile itself. Follow/Message are hidden on it.

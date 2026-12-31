@@ -4657,9 +4657,8 @@
     const last = lastLogged();
     const section = (title, count, list) => list.length ? `<div class="td-cap"><h3>${title}</h3><span>${count}</span></div><ul class="fr-list">${list.map((p) => friendRowHtml(p, last)).join("")}</ul>` : "";
     els.peopleList.innerHTML = `
-      ${mine.length ? `<div class="fr-sum"><p><b>${active.length}</b> of ${plural(mine.length, "friend")} checked in today</p><span aria-hidden="true"><i style="width:${Math.round((active.length / mine.length) * 100)}%"></i></span></div>`
-        : `<section class="fr-start"><h3>It’s easier with someone watching</h3><p>Add a friend and you’ll see each other’s check-ins, cheer each other on and send a nudge when a day goes quiet.</p><button type="button" class="pw-compose-btn" data-fr-invite>${svgIcon("user-plus", "")}Invite a friend</button></section>`}
-      ${section("In today", active.length, active)}
+      ${mine.length ? "" : `<section class="fr-start"><h3>It’s easier with someone watching</h3><p>Add a friend and you’ll see each other’s check-ins, cheer each other on and send a nudge when a day goes quiet.</p><button type="button" class="pw-compose-btn" data-fr-invite>${svgIcon("user-plus", "")}Invite a friend</button></section>`}
+      ${section("In today", `${active.length} of ${mine.length}`, active)}
       ${section("Not yet", quiet.length, quiet)}
       ${section("People you may know", mayKnow.length, shown)}
       ${mayKnow.length > shown.length ? `<button type="button" class="td-all fr-all" data-fr-all>Show all ${mayKnow.length}${svgIcon("chevron-down", "icon-sm")}</button>` : ""}`;
@@ -6301,9 +6300,10 @@
     }).filter((n) => n.now || n.p.active).sort((a, b) => !!b.now - !!a.now || b.p.isFriend - a.p.isFriend || b.at - a.at);
   }
   function newsHtml({ p, did, at, now, ahead }) {
-    const name = p.name.split(" ")[0], says = now ? `is at ${now.what} right now` : p.done >= p.total && did.length > 1 ? "is all done for today" : didSay(did);
-    const when = now ? `Started ${agoText(now.at)}` : [at && agoText(at), ahead > 1 && `${plural(ahead, "check-in")} ahead of last week`].filter(Boolean).join(" · ");
-    return `<li class="nw"><button type="button" class="nw-who" data-worlds-person-open="${escapeHtml(p.id)}" aria-label="${escapeHtml(`${name} ${says}. Open profile`)}">${personFace(p, "nw-face")}<span><span><b>${escapeHtml(name)}</b> ${escapeHtml(says)}</span>${when ? `<small>${when}</small>` : ""}</span></button>${p.active ? personSignalButton(p) : ""}${messageButton(p.userId, p.name)}</li>`;
+    const name = p.name.split(" ")[0], done = !now && p.done >= p.total && did.length > 1;
+    const says = now ? `is at ${now.what} right now` : done ? "is all done for today" : didSay(did), when = now ? now.at : at;
+    const what = now ? `At ${now.what} right now` : done ? "All done for today" : did.length ? someOf(did, 2 + (did.length === 2)) : "Checked in";
+    return `<li class="nw${now ? " is-live" : ""}"><button type="button" class="nw-who" data-worlds-person-open="${escapeHtml(p.id)}" aria-label="${escapeHtml(`${name} ${says}. Open profile`)}">${personFace(p, "nw-face")}<span><span><b>${escapeHtml(name)}</b>${when ? `<small>${agoText(when)}</small>` : ""}</span><span>${escapeHtml(what)}${!now && ahead > 1 ? ` · ${ahead} ahead of last week` : ""}</span></span></button>${p.active ? personSignalButton(p) : ""}${messageButton(p.userId, p.name)}</li>`;
   }
   // Nobody to report on yet.
   function quietHtml({ leader }, mine) {
@@ -6333,11 +6333,12 @@
   }
   function raceHtml(race) {
     if (!race) return "";
-    const { t, me, them, by } = race, most = Math.max(me.score, them.score);
-    const line = (m) => `<span class="rc-row${m === me ? " is-me" : ""}">${personFace(m === me ? { ...m, name: "You" } : m, "rc-face")}<i><b style="width:${Math.max(6, Math.round((m.score / most) * 100))}%"></b></i><em>${formatPoints(m.score)}</em></span>`;
+    const { t, me, them, by } = race;
+    // One line between the two of you: yours from the left, theirs from the right, meeting where the points say.
+    const mine = Math.min(92, Math.max(8, Math.round((me.score / (me.score + them.score || 1)) * 1000) / 10));
     return `<button type="button" class="rc" data-race="${escapeHtml(t.id)}" aria-label="${escapeHtml(`${raceSay(race)} in ${t.name} this week${by ? `. ${checkinName(by)} puts you ahead` : ""}. See standings`)}">
-        <span class="rc-say"><strong>${escapeHtml(raceSay(race))}</strong><small>${escapeHtml(t.name)}, this week</small></span>
-        <span class="rc-rows" aria-hidden="true">${(race.behind ? [them, me] : [me, them]).map(line).join("")}</span>
+        <span class="rc-say"><span><strong>${escapeHtml(raceSay(race))}</strong><small>${escapeHtml(t.name)}, this week</small></span>${svgIcon("chevron-right", "icon-sm")}</span>
+        <span class="rc-line" aria-hidden="true">${personFace({ ...me, name: "You" }, "rc-face")}<em>${formatPoints(me.score)}</em><i><b style="width:${mine}%"></b></i><em>${formatPoints(them.score)}</em>${personFace(them, "rc-face")}</span>
       </button>`;
   }
 
@@ -6441,12 +6442,11 @@
     const ai = briefToday(), facts = { you: { today: { did: now.map((x) => checkinFull(x.rule, x.value) ? didText(x.rule, x.value) : `${soFar(x)} so far`).slice(0, 5), count: now.length, left: sum.left }, yesterday: { did: names(past.did), count: past.did.length, place: past.place }, streak: run }, next: nextFacts(next) };
     const line = sum.total && ai.youKey === JSON.stringify(facts.you) && briefAiHtml(ai.you) || escapeHtml(about);
     let others = "";
-    if (groups.length && people.length < 2) others = `<div class="br-card"><p class="br-others">Just you so far. It’s better with a friend.</p><button type="button" class="br-post" data-world-invite="${escapeHtml(worldTileKey(groups[0]))}">${svgIcon("users", "icon-sm")}Invite to ${escapeHtml(groups[0].name)}</button></div>`;
+    if (groups.length && people.length < 2) others = `<section class="br-in"><p class="br-others">Just you so far. It’s better with a friend.</p><button type="button" class="br-post" data-world-invite="${escapeHtml(worldTileKey(groups[0]))}">${svgIcon("users", "icon-sm")}Invite to ${escapeHtml(groups[0].name)}</button></section>`;
     else if (groups.length) {
       const inNow = people.filter((p) => p.active).length, news = todaysNews(people);
-      others = `${raceHtml(race)}
-          <div class="br-card"><div class="br-cap"><h3>Who’s in today</h3><button type="button" class="td-new" data-td-people aria-label="${inNow} of ${people.length} in today. See everyone">${inNow} of ${people.length}${svgIcon("chevron-right", "icon-sm")}</button></div>
-          ${news.length ? `<ul class="nws">${news.slice(0, 3).map(newsHtml).join("")}</ul>` : quietHtml(past, people.some((p) => p.isMe && p.active))}</div>`;
+      others = `<section class="br-in" aria-label="Who’s in today"><div class="br-cap"><h3>Who’s in today</h3><button type="button" class="td-new" data-td-people aria-label="${inNow} of ${people.length} in today. See everyone">${inNow} of ${people.length}${svgIcon("chevron-right", "icon-sm")}</button></div>
+          ${news.length ? `<ul class="nws">${news.slice(0, 3).map(newsHtml).join("")}</ul>` : quietHtml(past, people.some((p) => p.isMe && p.active))}</section>`;
     }
     // Not until everything has loaded and settled, so the hour's one call isn't spent on half of it.
     clearTimeout(briefTimer);
@@ -6465,10 +6465,10 @@
     const said = `<h3>${head}</h3>${line ? `<p>${line}</p>` : ""}`;
     const fresh = said !== briefShown;
     briefShown = said;
-    return `<section class="br${celebrating ? " is-celebrating" : ""}" aria-label="Today so far">
+    return { others, top: `<section class="br${celebrating ? " is-celebrating" : ""}" aria-label="Today so far">
         <div class="br-line${fresh ? " is-new" : ""}">${said}</div>
-        ${others}
-      </section>`;
+        ${groups.length && people.length > 1 ? raceHtml(race) : ""}
+      </section>` };
   }
 
   /* ── Up next ──────────────────────────────────────────────────────────────────────────────
@@ -6858,13 +6858,13 @@
         : todayStartHtml("Race your friends", "Run a tournament, split into teams or go one on one. First you need a community.", "friends", "join")}` : `
       ${refreshErrorHtml()}
       ${scope}
-      ${worldsArranging ? `<p class="cm-hint">${window.matchMedia?.("(pointer: coarse)").matches ? "Hold one and drag it" : "Drag one"} onto another to move it. Tap one for its settings.</p>`
-        : together ? `<button type="button" class="cm-find" data-empty-cta="find-worlds">${svgIcon("search", "")}Find a community to join</button>` : ""}
+      ${worldsArranging ? `<p class="cm-hint">${window.matchMedia?.("(pointer: coarse)").matches ? "Hold one and drag it" : "Drag one"} onto another to move it. Tap one for its settings.</p>` : ""}
       ${tiles.length ? `<div class="cm-grid${worldsArranging ? " is-arranging" : ""}">${tiles.map((t) => worldTileHtml(t, active.get(t.id), together ? streaks[t.id] : worldPersonalStreak(checkinWorldFromTile(t)?.system || {}))).join("")}</div>`
         : loading ? `<div class="td-loading" role="status" aria-label="Loading your communities"></div>`
         : together ? todayStartHtml("Better with other people", "Everyone does the same check-ins and sees who’s in each day.", "friends", "join")
         : todayStartHtml("Something just for you", "A private goal with its own check-ins and streak. Nobody else sees it.", "goal")}
-      ${join ? `<section><div class="td-cap"><h3>Open to join</h3><button type="button" class="td-new" data-empty-cta="find-worlds">See more</button></div>${join}</section>` : ""}`;
+      ${join ? `<section><div class="td-cap"><h3>Open to join</h3><button type="button" class="td-new" data-empty-cta="find-worlds">Find more</button></div>${join}</section>`
+        : together && tiles.length && !worldsArranging ? `<button type="button" class="cm-find" data-empty-cta="find-worlds">${svgIcon("search", "")}Find a community to join</button>` : ""}`;
     paintWorldTilesMedia(els.communityGrid, tiles);
     paintWorldFaces(els.communityGrid);
     bindSearchResultActions(els.communityGrid, []);
@@ -6988,15 +6988,17 @@
     const people = worldsPeopleToday(), did = othersDid(people), next = nextUp(shown, did), counted = briefTiles(all), race = closestRace(shown);
     sayWhy(next.list, communityActivityToday(), did, race);
     const focused = mount.contains(document.activeElement) ? document.activeElement.dataset.tdFocus : "";
+    const brief = shown.length ? renderBrief(shown, counted, people, next, race) : { top: "", others: "" };
+    // The brief sits on the landscape. Everything under it is one sheet, never a box each.
     mount.innerHTML = `
       ${refreshErrorHtml()}
       ${!shown.length && !tucked && !loading ? todayStartHtml("What are you working on?", "Pick something you want to do more often. You’ll check in here each day, on your own or with other people.", "goal", "friends", "join") : `
-      ${shown.length ? renderBrief(shown, counted, people, next, race) : ""}
+      ${brief.top}<div class="td-sheet">${brief.others}
       ${loading ? `<div class="td-loading" role="status" aria-label="Loading your communities"></div>` : ""}
       ${nextUpHtml(next)}
       ${tucked ? `<button type="button" class="td-way" data-worlds-restore-all><span>${svgIcon("check", "")}</span><span><strong>${plural(tucked, "check-in")} hidden from Today</strong><small>Show them again</small></span>${svgIcon("chevron-right", "icon-sm")}</button>`
         : shown.length && !sum.total && !shown.some((t) => t.checkins.later.length) ? `<button type="button" class="td-way" data-world-rules data-world-key="${escapeHtml(worldTileKey(shown[0]))}"><span>${svgIcon("check", "")}</span><span><strong>No check-ins yet</strong><small>Set some up for ${escapeHtml(shown[0].name)}</small></span>${svgIcon("chevron-right", "icon-sm")}</button>` : ""}
-      ${shown.length ? weekCardHtml(counted) : ""}`}`;
+      ${shown.length ? weekCardHtml(counted) : ""}</div>`}`;
     moveFills(mount);
     // Logging rebuilds the list, so keyboard users keep their place in it.
     if (focused) mount.querySelector(`[data-td-focus="${cssEscapeAttr(focused)}"]`)?.focus({ preventScroll: true });
@@ -13032,7 +13034,7 @@
     const actionRow = canView && !isOwnProfile
       ? `<div class="profile-hero-actions-row">${profileFriendButton(o)}${profileFollowButton(o)}${profileMessageButton(name)}${challengeBtn}</div>` : "";
     // Your own: Edit profile (pictures too) and Settings, beside your picture.
-    const ownActs = !isOwnProfile ? "" : `<div class="pf-acts"><button class="pf-edit" type="button" data-profile-settings>Edit profile</button><button class="pf-edit is-icon" type="button" data-profile-settings="all" aria-label="Settings">${svgIcon("gear", "")}</button></div>`;
+    const ownActs = !isOwnProfile ? "" : `<div class="pf-acts"><button class="pf-edit" type="button" data-profile-settings aria-label="Edit profile">Edit<span> profile</span></button><button class="pf-edit is-icon" type="button" data-profile-settings="all" aria-label="Settings">${svgIcon("gear", "")}</button></div>`;
     // Cover banner + avatar are OWN-profile fields (state.profile) so they reflect a just-uploaded
     // image immediately; others' covers aren't exposed by the gated overview read → default gradient.
     const coverUrl = isOwnProfile ? (state.profile.coverUrl || "") : "";
@@ -13053,25 +13055,24 @@
     let html = `
       <section class="profile-hero profile-hero-card">
         <div class="profile-banner${coverUrl ? " has-cover" : ""}"${bannerStyle}>
-          ${isOwnProfile ? "" : `<button class="profile-banner-btn profile-banner-back" type="button" data-profile-back>${svgIcon("chevron-left", "icon-sm")}Back</button>`}
+          ${isOwnProfile ? "" : `<button class="profile-banner-btn profile-banner-back" type="button" data-profile-back aria-label="Back">${svgIcon("chevron-left", "")}</button>`}
         </div>
         <div class="profile-hero-body">
           <div class="pf-top"><div class="profile-hero-avwrap${heroRing ? " has-ring" : ""}">
             ${heroRing ? `<svg class="pf-hero-ring${heroRing.active ? "" : " is-dim"}" viewBox="0 0 44 44" aria-hidden="true"><circle class="wpr-track" cx="22" cy="22" r="20"></circle><circle class="wpr-arc" cx="22" cy="22" r="20" pathLength="100" style="stroke-dashoffset:${100 - heroRing.pct}"></circle></svg>` : ""}
             ${renderAvatar({ className: "large-avatar profile-hero-avatar", name: o.display_name || "Member", avatarUrl: avatarUrl })}
-          </div>${ownActs}</div>
-          <div class="profile-hero-id">
-            <strong class="profile-hero-name">${name}</strong>
-            <span class="profile-hero-handle">${handle}</span>
+          </div>
+            <div class="profile-hero-id"><strong class="profile-hero-name">${name}</strong><span class="profile-hero-handle">${handle}</span></div>
+            ${ownActs}
             ${heroRing ? `<span class="profile-hero-progress">${heroRing.streak ? svgIcon("flame", "icon-xs") + " " + heroRing.streak + "-day streak · " : ""}${heroRing.done} of ${heroRing.total} done today</span>` : ""}
-            ${bioHtml}
+          </div>
+          ${bioHtml}
+          <div class="profile-hero-stats"${canView ? "" : " hidden"}>
+            ${statCard("followers", followers, followers === 1 ? "follower" : "followers")}
+            ${statCard("following", following, "following")}
+            <div class="profile-stat profile-stat-static"><p class="profile-stat-num">${escapeHtml(formatFollowCount(commCount))}</p><p class="profile-stat-cap">${commCount === 1 ? "community" : "communities"}</p></div>
           </div>
           ${actionRow}
-          <div class="profile-hero-stats"${canView ? "" : " hidden"}>
-            ${statCard("followers", followers, "Followers")}
-            ${statCard("following", following, "Following")}
-            <div class="profile-stat profile-stat-accent profile-stat-static"><p class="profile-stat-num">${escapeHtml(formatFollowCount(commCount))}</p><p class="profile-stat-cap">Communities</p></div>
-          </div>
         </div>
       </section>`;
 
@@ -13314,29 +13315,19 @@
   // tappable to open the full interactive post in the Feed (avoids the feed's
   // #communityFeed-bound like/comment delegation entirely).
   function renderProfilePostCard(p) {
-    const o = profileOverview || {};
     const entryId = escapeHtml(String(p.entry_id));
-    const name = escapeHtml(o.display_name || "Member");
     const when = escapeHtml(window.PointwellSignals.formatRelativeTime(p.updated_at || p.entry_date, Date.now()) || "");
-    // A profile post has no community → sub is just the time; a community post shows "Name · time".
-    const sub = [p.community_name ? escapeHtml(p.community_name) : "", when].filter(Boolean).join(" · ");
     const photoPath = p.photo_path || "";
     const photoHtml = photoPath ? `<div class="ig-photo" data-entry-photo="${escapeHtml(photoPath)}" role="img" aria-label="Post photo"><img alt="" loading="lazy"></div>` : "";
-    const message = p.message ? `<div class="ig-caption"><span class="ig-name">${name}</span>${escapeHtml(String(p.message))}</div>` : "";
+    const said = String(p.message || "").trim();
+    const words = said ? `<p class="ig-words${!photoPath && said.length <= 80 && !/\n/.test(said) ? " is-big" : ""}">${escapeHtml(said)}</p>` : "";
     const likes = Number(p.like_count) || 0, comments = Number(p.comment_count) || 0;
-    const counts = (likes || comments)
-      ? `<div class="ig-likes">${[likes ? plural(likes, "like") : "", comments ? plural(comments, "comment") : ""].filter(Boolean).join(" · ")}</div>`
-      : "";
+    // It's their page, so no name or picture again: what they said, then when and what came of it.
+    const meta = [when, p.community_name ? `in ${escapeHtml(p.community_name)}` : "", likes ? plural(likes, "like") : "", comments ? plural(comments, "comment") : ""].filter(Boolean).join(" · ");
     return `
-      <article class="ig-card profile-post-card" role="button" tabindex="0" data-profile-post="${entryId}" aria-label="Open post">
-        <div class="ig-card-header">
-          ${renderAvatar({ name: o.display_name || "Member", avatarUrl: o.avatar_url })}
-          <div class="ig-head-main"><span class="ig-head-name">${name}</span><span class="ig-head-sub">${sub}</span></div>
-          <span class="ds-go" aria-hidden="true">›</span>
-        </div>
-        ${photoHtml}
-        ${message}
-        ${counts}
+      <article class="ig-card profile-post-card" role="button" tabindex="0" data-profile-post="${entryId}" aria-label="${said ? `${escapeHtml(said.slice(0, 80))}. ` : ""}Open post">
+        ${words}${photoHtml}
+        <div class="pf-post-meta">${meta}</div>
       </article>`;
   }
 

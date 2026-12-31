@@ -179,7 +179,7 @@
     streakMilestones: {},   // { "<type>:<id>": highestMilestoneCelebrated } — celebrate each badge once
     streakRiskDay: "",      // YYYY-MM-DD the streak-at-risk nudge last showed (once/day, later in the day)
     worldLayout: null,      // what Today shows and in what order (see worldLayoutState), mirrors profiles.world_layout
-    nextUp: null,           // { day, more, ids }: today's few under "Up next", in the places they were shown
+    nextUp: null,           // { day, ids, out }: today's three under "Up next", in the places they were shown, and what you swapped out
     checkinSkips: {},       // { dateKey: { "<ctxId>:<ruleId>": 1 } } — quick check-in "No"/skip, today only
     systems: [
       {
@@ -277,8 +277,6 @@
   let profileAvatarDraft = { file: null, previewUrl: "", remove: false };
   // Direct cover/avatar upload from the profile page (own profile): tap banner / 📷 badge →
   // library picker → uploadAvatar → save cover_url/avatar_url. Separate from the Settings draft.
-  let profileImgUploadTarget = ""; // "cover" | "avatar"
-  let profileImgUploading = false;
   // Guards the async profile save so a double-click can't upload the avatar twice.
   let profileSaving = false;
   const ENTRY_MESSAGE_MAX = 280;
@@ -343,11 +341,13 @@
   let buildCommunityResults = [];   // public communities matching the build search
   // First-run onboarding overlay state — the guided, AI-personalized 4-screen flow.
   let onboardingActive = false;
-  let onboardingStep = 1;               // 1 explain · 2 create-profile · 3 interests · 4 AI picks
+  let onboardingStep = 1;               // 1 explain · 2 create-profile · 3 interests · 4 first goal · 5 communities
   let onboardingShownThisSession = false;
   // Create-profile screen (step 2) state.
   let onboardingProfileName = "";       // display name (prefilled from account/profile)
   let onboardingProfileHandle = "";     // raw @handle input value (without leading @)
+  let onboardingProfileBio = "";        // "About you", in a line or two
+  let onboardingProfileReady = false;   // filled in once, so Back keeps what you typed
   let onboardingProfilePrivacy = "public"; // profile visibility: "public" | "private"
   let onboardingAvatarDraft = { file: null, previewUrl: "" }; // picked-but-not-saved photo
   let onboardingHandleStatus = "";      // "" | checking | available | taken | short
@@ -355,19 +355,12 @@
   let onboardingHandleCheckTimer = null;
   let onboardingProfileSaving = false;  // guards the async Continue (avatar upload + save)
   let onboardingInterests = [];         // chosen interests [{ key, label, custom }]
-  let onboardingLevel = "start";        // start | building | hard → AI strictness
-  let onboardingStay = [];              // ["solo","friends","community"]
-  let onboardingDetail = "";            // optional free-text "Anything specific?"
-  let onboardingDraft = null;           // generated AI system (app-shape draft)
-  let onboardingGenerating = false;     // AI generation in flight
+  let onboardingAbout = "";             // the one it's about, so its communities come first
+  let onboardingGoal = null;            // the first goal, once you've said yes to it
   let onboardingMatchesLoading = false; // community search in flight
-  let onboardingRunSeq = 0;             // stale-drop guard for the async picks run (draft + community fetch)
-  let onboardingPublicMatches = [];     // public systems matching the interests
+  let onboardingRunSeq = 0;             // stale-drop guard for the community search
   let onboardingCommunityMatches = [];  // public communities matching the interests
-  let onboardingCopiedIds = [];         // public-system ids copied this run
   let onboardingJoinedIds = [];         // community ids joined this run
-  let onboardingAddedSystemId = "";     // the AI system id once Added
-  let onboardingPeopleQuery = "";       // step-4 "Find your friends" search text
 
   document.addEventListener("DOMContentLoaded", init);
 
@@ -639,49 +632,61 @@
 
   // ── First-run onboarding ───────────────────────────────────────────────────
   // Shown ONLY to brand-new accounts (profiles.onboarding_completed = false, gated
-  // server-side; existing accounts were backfilled true). Three calm screens, every
-  // choice a tap, a visible "Skip for now" everywhere. Screen 3 turns the answers
-  // into a real AI-personalized reward system (generate-rules) plus public systems
-  // to copy and communities to join — nothing auto-saves except marking onboarding
-  // complete; the user still taps Add / Copy / Join.
+  // server-side; existing accounts were backfilled true). Calm screens, every choice a
+  // tap, a way past each. The first goal is made in the same talk as on the Create page
+  // (state.createChat with `setup` on): which one first, a question about it, then AI's own.
+  // Then communities to join, and Today. Nothing is added until you say yes to it.
   const ONBOARDING_INTEREST_GROUPS = [
     { label: "Popular", items: [
-      { key: "fitness", label: "Fitness" },
+      { key: "fitness", label: "Fitness", like: "gym" },
       { key: "running", label: "Running" },
       { key: "study", label: "Study" },
       { key: "sleep", label: "Sleep" },
-      { key: "nutrition", label: "Nutrition" },
+      { key: "nutrition", label: "Nutrition", like: "food" },
       { key: "habits", label: "Habits" },
       { key: "money", label: "Money" },
       { key: "mindfulness", label: "Mindfulness" }
     ] },
-    { label: "Skills & niche", niche: true, items: [
-      { key: "chess", label: "Chess" },
-      { key: "language", label: "Language" },
-      { key: "instrument", label: "Instrument" },
+    { label: "Skills", items: [
+      { key: "chess", label: "Chess", icon: "👑" },
+      { key: "language", label: "Language", icon: "💬" },
+      { key: "instrument", label: "Instrument", like: "music" },
       { key: "coding", label: "Coding" },
       { key: "reading", label: "Reading" },
-      { key: "speaking", label: "Public speaking" },
-      { key: "art", label: "Art" },
-      { key: "gaming", label: "Gaming skill" }
+      { key: "speaking", label: "Public speaking", icon: "🎤" },
+      { key: "art", label: "Art", icon: "🎨" },
+      { key: "gaming", label: "Gaming", icon: "🎮" }
     ] }
   ];
-  const ONBOARDING_LEVELS = [
-    { key: "start", label: "Just starting", strictness: "lenient" },
-    { key: "building", label: "Building a routine", strictness: "balanced" },
-    { key: "hard", label: "Going hard", strictness: "strict" }
-  ];
-  const ONBOARDING_STAY = [
-    { key: "solo", label: "Solo" },
-    { key: "friends", label: "With friends" },
-    { key: "community", label: "In a community" }
-  ];
-  // The picks step never shows an empty "copy"/"join" section: interest matches come
-  // first, then we top up with popular public picks until each section has at least
-  // ONBOARD_MIN_PICKS (capped at ONBOARD_PICKS_CAP). Only a section with genuinely
-  // zero public items in the whole app falls through to the empty message.
-  const ONBOARD_MIN_PICKS = 2;
-  const ONBOARD_PICKS_CAP = 3;
+  // The first question about each, asked at once while AI hasn't been told anything yet. It asks the rest.
+  const ONBOARDING_ASKS = {
+    fitness: ["What do you want from fitness?", "Get stronger", "More energy", "Move every day", "Feel healthier"],
+    running: ["What are you running for?", "Just starting", "A 5K", "A 10K", "A half marathon or more"],
+    study: ["What are you studying for?", "An exam", "My classes", "My job", "To learn something new"],
+    sleep: ["What’s hard about sleep?", "Getting to bed on time", "Sleeping enough", "Phone in bed", "Getting up"],
+    nutrition: ["What would help you eat better?", "More protein", "Cooking at home", "More water", "Less sugar"],
+    habits: ["Which habit comes first?", "A morning routine", "Less phone time", "A tidy home", "Writing a journal"],
+    money: ["What’s the plan for your money?", "Save every week", "Spend less", "See where it goes", "Pay off debt"],
+    mindfulness: ["How do you like to slow down?", "Meditate", "Write it down", "Time outside", "Less screen time"],
+    chess: ["How do you want to get better at chess?", "Play every day", "Puzzles", "Openings", "Going over my games"],
+    language: ["How do you like to learn a language?", "Speaking", "New words", "Listening", "An app"],
+    instrument: ["What do you want to practice?", "Whole songs", "Technique", "Reading music", "Just playing more"],
+    coding: ["What are you coding for?", "My own project", "Interviews", "Learning the basics", "Coding every day"],
+    reading: ["How much reading is enough?", "10 pages a day", "20 pages a day", "A book a month", "A little before bed"],
+    speaking: ["Where do you want to speak better?", "Presentations", "Meetings", "With new people", "Telling stories"],
+    art: ["What do you like to make?", "Drawing", "Painting", "Photos", "Digital art"],
+    gaming: ["What do you want to get better at?", "Aim", "Ranked matches", "Going over my games", "Playing as a team"]
+  };
+  const onboardingAsk = (label) => {
+    const known = ONBOARDING_INTEREST_GROUPS.flatMap((g) => g.items).find((x) => x.label === label);
+    const [ask, ...options] = known ? ONBOARDING_ASKS[known.key] : [`What’s a good week for ${label}?`, "A little every day", "Three times", "Once, done well"];
+    return { ask, options, many: false };
+  };
+  const ONBOARDING_STEPS = 5;
+  // The communities step is never empty while there's anything to join: what matches your interests
+  // first, then popular public ones until there are at least ONBOARD_MIN_PICKS (capped at ONBOARD_PICKS_CAP).
+  const ONBOARD_MIN_PICKS = 3;
+  const ONBOARD_PICKS_CAP = 5;
 
   function maybeStartOnboarding() {
     if (onboardingShownThisSession || onboardingActive || !els.onboardingScreen) return;
@@ -703,6 +708,7 @@
     onboardingActive = true;
     onboardingStep = 1;
     resetOnboardingAnswers();
+    onboardingRunSeq++;   // nothing still on its way for someone else lands here
     els.onboardingScreen.hidden = false;
     document.body.classList.add("onboarding-locked");
     renderOnboarding();
@@ -714,26 +720,42 @@
     const moved = els.onboardingBody.dataset.step !== String(step);
     els.onboardingBody.dataset.step = String(step);
     if (moved) requestAnimationFrame(() => { els.onboardingScreen.scrollTop = 0; });
-    els.onboardingBody.innerHTML = `<div class="pw-steps" aria-label="Step ${step} of 4">
-      ${[1,2,3,4].map(n => `<i class="${n <= step ? "filled" : ""}"></i>`).join("")}
-      <span>${step} / 4</span></div>` + onboardingScreenMarkup();
+    els.onboardingBody.innerHTML = `<div class="ob-top">${step > 1 ? `<button type="button" class="ob-back" data-onboard="back" aria-label="Back">${svgIcon("chevron-left", "")}</button>` : ""}
+      <div class="pw-steps" role="img" aria-label="Step ${step} of ${ONBOARDING_STEPS}">${Array.from({ length: ONBOARDING_STEPS }, (_, n) => `<i class="${n < step ? "filled" : ""}"></i>`).join("")}</div></div>` + onboardingScreenMarkup();
+    if (moved) comeIn(els.onboardingBody.lastElementChild);
+  }
+
+  // On to the next step, each with its own place in the browser's history, so the phone's Back works here too.
+  function onboardingNext(step) {
+    onboardingStep = step;
+    const now = window.history.state;
+    try { window.history.pushState({ pw: now?.pw, setup: step, deep: (now?.deep || 0) + 1 }, ""); } catch (e) { /* the button still works */ }
+    renderOnboarding();
+  }
+  function onboardingBack() {
+    if (window.history.state?.setup === onboardingStep) window.history.back();
+    else onboardingShow(onboardingStep - 1);
+  }
+  // Back to an earlier step, with everything you chose and typed still there.
+  function onboardingShow(step) {
+    if (step >= onboardingStep || onboardingProfileSaving) return;
+    syncOnboardingProfileFields();
+    onboardingStep = Math.max(1, step);
+    renderOnboarding();
   }
 
   function resetOnboardingAnswers() {
     onboardingInterests = [];
-    onboardingLevel = "start";
-    onboardingStay = [];
-    onboardingDetail = "";
-    onboardingDraft = null;
-    onboardingGenerating = false;
+    onboardingAbout = "";
+    onboardingGoal = null;
+    if (state.createChat?.setup) clearDraft();   // a talk left over from last time
     onboardingMatchesLoading = false;
-    onboardingPublicMatches = [];
     onboardingCommunityMatches = [];
-    onboardingCopiedIds = [];
     onboardingJoinedIds = [];
-    onboardingAddedSystemId = "";
+    onboardingProfileReady = false;
     onboardingProfileName = "";
     onboardingProfileHandle = "";
+    onboardingProfileBio = "";
     onboardingProfilePrivacy = "public";
     if (onboardingAvatarDraft && onboardingAvatarDraft.previewUrl) {
       try { URL.revokeObjectURL(onboardingAvatarDraft.previewUrl); } catch (err) {}
@@ -745,37 +767,15 @@
     clearTimeout(onboardingHandleCheckTimer);
   }
 
-  function onboardingLevelStrictness() {
-    const level = ONBOARDING_LEVELS.find((item) => item.key === onboardingLevel);
-    return level ? level.strictness : "balanced";
-  }
-
-  // Map the screen-2 answers (interests incl. niche/custom, level, free-text) onto
-  // the generate-rules input contract. The interest words go into BOTH goals and
-  // categories so the offline fallback's keyword detector can fire on them too.
-  function buildOnboardingAiInputs() {
-    const interestsJoined = onboardingInterests.map((item) => item.label).join(", ");
-    const detail = String(onboardingDetail || "").trim();
-    const goals = [detail, interestsJoined].filter(Boolean).join(" — ");
-    return {
-      goals: goals,
-      rewards: "",
-      penalties: "",
-      categories: interestsJoined,
-      strictness: onboardingLevelStrictness(),
-      targets: detail,
-      adjust: "",
-      kind: "personal"
-    };
-  }
-
   function onboardingScreenMarkup() {
-    const skip = `<button class="ghost-button small onboard-skip" type="button" data-onboard="skip">Skip for now</button>`;
+    const skip = onboardingSkip("skip");
     if (onboardingStep === 2) return onboardingProfileMarkup(skip);
     if (onboardingStep === 3) return onboardingInterestsMarkup(skip);
-    if (onboardingStep === 4) return onboardingPicksMarkup(skip);
+    if (onboardingStep === 4) return onboardingGoalMarkup();
+    if (onboardingStep === 5) return onboardingCommunitiesMarkup();
     return onboardingExplainMarkup(skip);
   }
+  const onboardingSkip = (action, label) => `<button class="ghost-button small onboard-skip" type="button" data-onboard="${action}">${label || "Skip for now"}</button>`;
 
   function onboardingExplainMarkup(skip) {
     return `<div class="onboard-screen onboard-welcome onboard-scroll">
@@ -792,8 +792,11 @@
   // @handle with a live availability check, and a Public/Private visibility picker.
   // Persisted to the profiles row via updateProfile on Continue. Skip keeps defaults.
   function initOnboardingProfile() {
+    if (onboardingProfileReady) return;
+    onboardingProfileReady = true;
     onboardingProfileName = onboardingPrefillName();
     onboardingProfileHandle = String(state.profile.handle || "").replace(/^@+/, "");
+    onboardingProfileBio = state.profile.bio || "";
     onboardingProfilePrivacy = state.profile.privacy === "private" ? "private" : "public";
     if (onboardingAvatarDraft && onboardingAvatarDraft.previewUrl) {
       try { URL.revokeObjectURL(onboardingAvatarDraft.previewUrl); } catch (err) {}
@@ -855,12 +858,15 @@
             <input type="text" data-onboard-field="name" value="${escapeHtml(name)}" placeholder="Your name" autocomplete="name" maxlength="60">
           </label>
           <label>
-            <span>Username</span>
+            <span>Username <em class="onboard-handle-status ${onboardingHandleStatusClass()}" id="onboardHandleStatus" role="status">${escapeHtml(onboardingHandleStatusText())}</em></span>
             <div class="onboard-handle-field">
               <span class="onboard-handle-at" aria-hidden="true">@</span>
               <input type="text" data-onboard-field="handle" value="${escapeHtml(onboardingProfileHandle)}" placeholder="yourhandle" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="30">
             </div>
-            <span class="onboard-handle-status ${onboardingHandleStatusClass()}" id="onboardHandleStatus">${escapeHtml(onboardingHandleStatusText())}</span>
+          </label>
+          <label>
+            <span>About you</span>
+            <textarea rows="2" maxlength="150" data-onboard-field="bio" placeholder="What you’re into, in a line or two">${escapeHtml(onboardingProfileBio)}</textarea>
           </label>
         </div>
         <div class="onboard-chip-group">
@@ -882,6 +888,8 @@
     const handleEl = els.onboardingBody.querySelector('[data-onboard-field="handle"]');
     if (nameEl) onboardingProfileName = nameEl.value;
     if (handleEl) onboardingProfileHandle = handleEl.value;
+    const bioEl = els.onboardingBody.querySelector('[data-onboard-field="bio"]');
+    if (bioEl) onboardingProfileBio = bioEl.value;
   }
 
   function updateOnboardingHandleBadge() {
@@ -968,8 +976,7 @@
         return;
       }
       if (!await saveOnboardingProfile(normalized) || !onboardingActive) return;
-      onboardingStep = 3;
-      renderOnboarding();
+      onboardingNext(3);
     } finally {
       onboardingProfileSaving = false;
     }
@@ -980,7 +987,8 @@
   async function saveOnboardingProfile(normalizedHandle) {
     const name = String(onboardingProfileName || "").trim() || onboardingPrefillName() || "Member";
     const privacy = onboardingProfilePrivacy === "private" ? "private" : "public";
-    const profilePatch = { display_name: name, handle: normalizedHandle, visibility: privacy };
+    const bio = onboardingProfileBio.trim().slice(0, 150);
+    const profilePatch = { display_name: name, handle: normalizedHandle, visibility: privacy, bio };
     const uid = state.account && state.account.userId;
     if (onboardingAvatarDraft.file && signalsReady() && uid && window.PointwellSignals && typeof window.PointwellSignals.uploadAvatar === "function") {
       const up = await Promise.resolve(window.PointwellSignals.uploadAvatar(onboardingAvatarDraft.file, uid)).catch(() => ({ error: { message: "upload failed" } }));
@@ -999,173 +1007,168 @@
     }
     state.profile.name = name;
     state.profile.handle = normalizedHandle;
+    state.profile.bio = bio;
     state.profile.privacy = privacy;
-    if (profilePatch.avatar_url) state.profile.avatarUrl = profilePatch.avatar_url;
+    if (profilePatch.avatar_url) {
+      state.profile.avatarUrl = profilePatch.avatar_url;
+      try { URL.revokeObjectURL(onboardingAvatarDraft.previewUrl); } catch (err) {}
+      onboardingAvatarDraft = { file: null, previewUrl: "" };   // saved, so coming back here doesn't send it again
+    }
     // Keep system ownership labels in sync with the new display name (saveProfile parity).
     state.systems.forEach((system) => { if (system.ownerId === "me") system.ownerName = name; });
     saveState();
     return true;
   }
 
-  function onboardingInterestChipMarkup(item, niche) {
-    const selected = onboardingInterests.some((entry) => entry.key === item.key);
-    const nicheClass = niche ? " onboard-chip-niche" : "";
-    return `<button class="signal-preset-chip onboard-chip${nicheClass}${selected ? " is-selected" : ""}" type="button" data-onboard="interest" data-interest="${escapeHtml(item.key)}" data-label="${escapeHtml(item.label)}" aria-pressed="${selected ? "true" : "false"}">${escapeHtml(item.label)}</button>`;
+  // Its picture, the same as on a check-in.
+  const onboardingTile = (item) => { const known = ONBOARDING_INTEREST_GROUPS.flatMap((g) => g.items).find((x) => x.key === item.key); return checkinTile({ label: known?.like || item.label, icon: known?.icon || "" }); };
+  function onboardingInterestMarkup(item) {
+    return `<button class="ob-pick" type="button" data-onboard="interest" data-interest="${escapeHtml(item.key)}" data-label="${escapeHtml(item.label)}" aria-pressed="${onboardingInterests.some((entry) => entry.key === item.key)}">${onboardingTile(item)}<span>${escapeHtml(item.label)}</span></button>`;
   }
-
   function onboardingCustomChipMarkup(item) {
     return `<button class="signal-preset-chip onboard-chip is-selected onboard-chip-custom" type="button" data-onboard="interest-remove" data-interest="${escapeHtml(item.key)}" aria-pressed="true" aria-label="Remove ${escapeHtml(item.label)}">${escapeHtml(item.label)}<span class="onboard-chip-x" aria-hidden="true">×</span></button>`;
   }
 
-  // Screen 3 — get to know you: interests (incl. add-your-own), level, stay-on-track,
-  // and an optional free-text note. Every choice is a tap; nothing is required.
+  // Screen 3 — what you want to work on, incl. add-your-own. Every choice is a tap; nothing is required.
   function onboardingInterestsMarkup(skip) {
     const customItems = onboardingInterests.filter((item) => item.custom);
     return `
       <div class="onboard-screen onboard-interests onboard-scroll">
         <h2>What do you want to work on?</h2>
-        <p class="onboard-sub">Pick a few. We’ll set up your first goal.</p>
+        <p class="onboard-sub">Pick a few. Next, we’ll turn one into your first goal.</p>
         ${ONBOARDING_INTEREST_GROUPS.map((group) => `
           <div class="onboard-chip-group">
             <p class="onboard-group-label">${escapeHtml(group.label)}</p>
-            <div class="signal-presets">${group.items.map((item) => onboardingInterestChipMarkup(item, group.niche)).join("")}</div>
+            <div class="ob-picks">${group.items.map(onboardingInterestMarkup).join("")}</div>
           </div>`).join("")}
         <div class="onboard-chip-group">
           <p class="onboard-group-label">Something else?</p>
           ${customItems.length ? `<div class="signal-presets">${customItems.map(onboardingCustomChipMarkup).join("")}</div>` : ""}
           <div class="onboard-add-row">
-            <input type="text" id="onboardInterestInput" class="onboard-add-input" placeholder="e.g. Bouldering" autocomplete="off" data-onboard-field="custom">
+            <input type="text" id="onboardInterestInput" class="onboard-add-input" placeholder="e.g. Bouldering" aria-label="Something else" autocomplete="off" data-onboard-field="custom">
             <button class="secondary-button small" type="button" data-onboard="interest-add">Add</button>
           </div>
         </div>
-        <div class="onboard-chip-group">
-          <p class="onboard-group-label">Where are you at?</p>
-          <div class="segmented" role="group" aria-label="Your current level">
-            ${ONBOARDING_LEVELS.map((level) => `
-              <button class="segmented-button${onboardingLevel === level.key ? " active" : ""}" type="button" data-onboard="level" data-level="${escapeHtml(level.key)}" aria-pressed="${onboardingLevel === level.key ? "true" : "false"}">${escapeHtml(level.label)}</button>`).join("")}
-          </div>
-        </div>
-        <div class="onboard-chip-group">
-          <p class="onboard-group-label">What keeps you on track?</p>
-          <div class="signal-presets">
-            ${ONBOARDING_STAY.map((item) => {
-              const selected = onboardingStay.includes(item.key);
-              return `<button class="signal-preset-chip onboard-chip${selected ? " is-selected" : ""}" type="button" data-onboard="stay" data-stay="${escapeHtml(item.key)}" aria-pressed="${selected ? "true" : "false"}">${escapeHtml(item.label)}</button>`;
-            }).join("")}
-          </div>
-        </div>
-        <label class="onboard-field">
-          <span class="onboard-group-label">Anything specific? (optional)</span>
-          <textarea id="onboardDetailInput" rows="2" placeholder="e.g. training for a half marathon" data-onboard-field="detail">${escapeHtml(onboardingDetail)}</textarea>
-        </label>
         <div class="onboard-actions">
-          <button class="primary-button" type="button" data-onboard="build-suggestions">Continue</button>
+          <button class="primary-button" type="button" data-onboard="to-goal">Continue</button>
           ${skip}
         </div>
       </div>`;
   }
 
-  // Screen 4 — AI picks for you: a tailored personal system, public systems to copy,
-  // and communities to join. Empty sections stay calm instead of blank.
-  function onboardingPicksMarkup(skip) {
+  // Screen 4 — your first goal, made in a short talk: which one first, a question about it, then AI's own.
+  function startSetupTalk(over) {
+    const picks = onboardingInterests.map((item) => item.label), key = picks.join("|") || "none";
+    if (onboardingGoal || !over && state.createChat?.setup === key) return;   // Back and on again keeps it
+    clearDraft();
+    createWho = "personal";
+    const chat = state.createChat = { ...newCreateChat(true), setup: key, about: "" };
+    const small = picks.map((x) => x.replace(/^[A-Z](?=[a-z ])/, (ch) => ch.toLowerCase()));
+    if (picks.length) chat.turns.push({ role: "user", text: `I want to work on ${small.length > 1 ? `${small.slice(0, -1).join(", ")} and ${small[small.length - 1]}` : small[0]}.` });
+    if (picks.length === 1) { onboardingAbout = chat.about = picks[0]; chat.asks = [onboardingAsk(picks[0])]; }
+    else chat.asks = [picks.length ? { ask: "Which one first?", options: picks, many: false } : { ask: "What would you like to do more of?", options: CREATE_IDEAS.alone, many: false, own: true }];
+  }
+  // The first answer says what it's about, so the next question can be about that. Said in a sentence: straight to AI.
+  function aboutSetupTalk(chat, ask, text) {
+    onboardingAbout = chat.about = text === CHAT_SKIP ? ask.options[0] : text;
+    if (!ask.own && (ask.options.includes(chat.about) || chat.about.split(" ").length < 4)) chat.asks.push(onboardingAsk(chat.about));
+  }
+  // The same in one line, for the starter you get when AI can't help.
+  function setupTalkText(chat) {
+    const last = chat.turns.filter((t) => t.role === "user").pop().text;
+    return last === chat.about || last === CHAT_SKIP ? chat.about : `${chat.about}: ${last}`;
+  }
+
+  // The newest question stays in view; once it's made, you see it from the top.
+  function showSetupTalk() {
+    renderOnboarding();
+    els.onboardingScreen.scrollTop = state.createChat?.made ? 0 : els.onboardingScreen.scrollHeight;
+    els.onboardingBody.querySelector("[data-chat-pick]")?.focus({ preventScroll: true });
+  }
+
+  function onboardingGoalMarkup() {
+    const chat = state.createChat, goal = onboardingGoal || state.aiDraftSystem;
+    const ask = !aiGenerating && chat?.asks[chat.at];
+    if (goal && !ask && !aiGenerating && chat) chat.made = true;   // from here on it's this goal, and changes to it
+    if (onboardingGoal || chat.made) return onboardingMadeMarkup(chat, goal);
+    return `
+      <div class="onboard-screen onboard-talk onboard-scroll">
+        <header class="ob-head"><h2>Your first goal</h2>${chat.turns.length > 1 ? `<button type="button" class="cc-over" data-onboard="start-over">Start over</button>` : ""}</header>
+        <p class="onboard-sub">A few quick questions, and AI makes it for you.</p>
+        ${chatLogHtml(chat, goal ? "Putting it together" : "Thinking about it")}
+        <div class="onboard-actions">${chatSayHtml("setup", true, "")}
+          ${goal && ask ? onboardingSkip("enough", "Skip the questions") : onboardingSkip("no-goal", "Not now")}</div>
+      </div>`;
+  }
+
+  // Made: what it is, a way to change it in your own words, and yes or not now.
+  function onboardingMadeMarkup(chat, goal) {
     return `
       <div class="onboard-screen onboard-system onboard-scroll">
-        <h2>You’re all set</h2>
-        <p class="onboard-sub">Here’s a goal to start with, and people to do it with.</p>
-        <section class="onboard-section">
-          <p class="onboard-group-label">Your first goal</p>
-          ${onboardingAiSystemSection()}
-        </section>
-        <section class="onboard-section">
-          <p class="onboard-group-label">Communities to join</p>
-          ${onboardingMatchesLoading
-            ? `<p class="onboard-sub">Looking for communities…</p>`
-            : onboardingCommunityMatches.length
-              ? `<div class="onboard-result-list">${onboardingCommunityMatches.map(onboardingCommunityRow).join("")}</div>`
-              : `<p class="onboard-sub">Nothing to join right now. You can start one and invite friends.</p>`}
-        </section>
-        ${onboardingPublicMatches.length ? `<section class="onboard-section">
-          <p class="onboard-group-label">Goals to copy</p>
-          <div class="onboard-result-list">${onboardingPublicMatches.map(onboardingPublicSystemRow).join("")}</div>
-        </section>` : ""}
-        ${onboardingStay.includes("friends") ? `<section class="onboard-section">
-          <p class="onboard-group-label">Find your friends</p>
-          
-          <div class="community-search-field onboard-people-field"><input type="search" id="onboardPeopleInput" placeholder="Name or @username" autocomplete="off" value="${escapeHtml(onboardingPeopleQuery)}" aria-label="Find people" data-onboard-people></div>
-          <div class="onboard-result-list" id="onboardPeopleResults">${renderPeopleSection(onboardingPeopleQuery)}</div>
-        </section>` : ""}
+        <header class="ob-head"><h2>Your first goal</h2>${onboardingGoal ? "" : `<button type="button" class="cc-over" data-onboard="start-over">Start over</button>`}</header>
+        <p class="onboard-sub" role="status">${escapeHtml(onboardingGoal ? "It’s in your goals. You can change it any time." : aiGenerating ? "One sec…" : chat.missed ? "Something to start from." : chat.note)}</p>
+        ${chat ? starterNoteHtml() : ""}
+        ${onboardingGoalCard(goal)}
+        ${onboardingGoal || chat.missed ? "" : chatSayHtml("setup", false, "")}
         <div class="onboard-actions">
-          <button class="primary-button" type="button" data-onboard="done"${onboardingGenerating ? " disabled" : ""}>${onboardingDraft && !onboardingAddedSystemId ? "Start with this goal" : "Go to Today"}</button>
-          ${skip}
+          <button class="primary-button" type="button" data-onboard="${onboardingGoal ? "no-goal" : "start-goal"}"${aiGenerating ? " disabled" : ""}>${onboardingGoal ? "Continue" : "Start with this goal"}</button>
+          ${onboardingGoal ? "" : onboardingSkip("no-goal", "Not now")}
         </div>
       </div>`;
   }
 
-  function onboardingAiSystemSection() {
-    if (onboardingGenerating) {
-      return `
-        <div class="onboard-system-card onboard-system-loading">
-          <div class="onboard-spinner" aria-hidden="true"></div>
-          <p class="onboard-sub">Setting up your first goal…</p>
-        </div>`;
-    }
-    if (!onboardingDraft) {
-      return `<p class="empty-state onboard-empty">We couldn’t set one up just now. You can create a goal any time from Today.</p>`;
-    }
-    const draft = onboardingDraft;
-    const added = onboardingAddedSystemId && state.systems.some((item) => item.id === onboardingAddedSystemId);
-    return `
-      <ul class="cr-rules">${(draft.rules || []).slice(0, 6).map(scoring.normalizeRule).map((rule) => `<li class="cr-rule">${ruleIconSvg(rule, "")}<span><strong>${escapeHtml(rule.label)}</strong><small>${escapeHtml(draftRuleSummary(rule))}</small></span></li>`).join("")}</ul>
-      ${added ? `<p class="onboard-sub">Added to Today</p>` : ""}`;
+  function onboardingGoalCard(goal) {
+    // What a day of it takes, and the points for it.
+    const row = (rule) => {
+      const counts = wtRuleIsCounter(rule), days = daysText(rule);
+      const each = counts ? numberOrDefault(rule.dailyTarget, 0) || numberOrDefault(rule.everyAmount, 1) : 1, points = wtRewardAt(rule, each);
+      const how = [counts ? `${wtAmount(each, rule)}${days ? "" : " a day"}` : days ? "" : "Once a day", days].filter(Boolean).join(" · ");
+      return `<li>${checkinTile(rule)}<span><strong>${escapeHtml(checkinName(rule))}</strong><small>${escapeHtml(how)}</small></span><em>+${formatPoints(points)} ${points === 1 ? "pt" : "pts"}</em></li>`;
+    };
+    return `<div class="ob-goal${aiGenerating ? " is-busy" : ""}"><header class="cm-tile" data-color="${worldFaceColor(goal.id)}"><h3>${escapeHtml(goal.title || "My first goal")}</h3></header>
+        <ul>${(goal.rules || []).map(scoring.normalizeRule).map(row).join("")}</ul></div>`;
   }
 
-  function onboardingPublicSystemRow(system) {
-    const copied = onboardingCopiedIds.includes(system.id);
+  // Screen 5 — people already doing it.
+  function onboardingCommunitiesMarkup() {
+    const rows = [...onboardingCommunityMatches].sort((a, b) => (b._for === onboardingAbout) - (a._for === onboardingAbout));
     return `
-      <article class="build-result-card">
-        <div class="build-result-main">
-          <div class="onboard-result-head">
-            <strong>${escapeHtml(system.title)}</strong>
-            ${system._popular ? `<span class="onboard-tag onboard-popular-tag">Popular</span>` : ""}
-          </div>
-          <span>${escapeHtml(system.category || "General wellness")} &middot; ${plural((system.rules || []).length, "check-in")}</span>
-          ${system.description ? `<p>${escapeHtml(system.description)}</p>` : ""}
+      <div class="onboard-screen onboard-join onboard-scroll">
+        <h2>Do it with others</h2>
+        <p class="onboard-sub">${onboardingGoal ? `<b>${escapeHtml(onboardingGoal.title)}</b> is ready. ` : ""}${rows.length || onboardingMatchesLoading ? "Join a community to check in together, or look around later." : ""}</p>
+        ${onboardingMatchesLoading ? `<div class="ob-goal is-waiting" role="status" aria-label="Looking for communities">${`<i aria-hidden="true"></i>`.repeat(3)}</div>`
+          : rows.length ? `<ul class="ob-list">${rows.map(onboardingCommunityRow).join("")}</ul>`
+          : `<p class="onboard-sub">Nothing to join right now. You can start a community and invite friends any time.</p>`}
+        <div class="onboard-actions">
+          <button class="primary-button" type="button" data-onboard="done">Go to Today</button>
         </div>
-        <div class="build-result-actions">
-          ${copied
-            ? `<button class="secondary-button small" type="button" disabled>Copied ✓</button>`
-            : `<button class="secondary-button small" type="button" data-onboard="copy-system" data-system="${escapeHtml(system.id)}">Copy</button>`}
-        </div>
-      </article>`;
+      </div>`;
   }
 
+  // One to join: its face, what it is, and one button.
   function onboardingCommunityRow(row) {
-    const id = String(row.id);
-    const joined = onboardingJoinedIds.includes(id) || isCommunityJoined(row.id);
-    const count = Number(row.member_count) || 0;
-    const name = row.name || "Community";
-    return `
-      <article class="find-community-card onboard-community-card">
-        <div class="find-community-main">
-          <div class="onboard-result-head">
-            <strong>${escapeHtml(name)}</strong>
-            ${row._popular ? `<span class="onboard-tag onboard-popular-tag">Popular</span>` : ""}
-          </div>
-          <span class="community-meta">${escapeHtml(row.category || "Community")} &middot; ${plural(count, "member")}</span>
-          ${row.description ? `<p>${escapeHtml(row.description)}</p>` : ""}
-        </div>
-        ${joined
-          ? `<button class="secondary-button small" type="button" disabled>Joined ✓</button>`
-          : `<button class="primary-button small" type="button" data-onboard="join-community" data-community="${escapeHtml(id)}">Join</button>`}
-      </article>`;
+    const id = String(row.id), name = row.name || "Community";
+    const sub = [plural(Number(row.member_count) || 0, "member"), row.category].filter(Boolean).join(" · ");
+    return `<li>${worldFaceHtml({ id, name })}<span><strong>${escapeHtml(name)}</strong><small>${escapeHtml(sub)}</small></span>${onboardingJoinedIds.includes(id) || isCommunityJoined(row.id)
+      ? `<em>${svgIcon("check", "icon-sm")}Joined</em>`
+      : `<button type="button" class="fr-signal" data-onboard="join-community" data-community="${escapeHtml(id)}" aria-label="Join ${escapeHtml(name)}">Join</button>`}</li>`;
   }
 
   function handleOnboardingClick(event) {
+    if (onboardingStep === 4 && onChatClick((selector) => event.target.closest(selector))) return;
     const target = event.target.closest && event.target.closest("[data-onboard]");
     if (!target) return;
     const action = target.dataset.onboard;
-    if (action === "skip") { finishOnboarding(); return; }
-    if (action === "to-profile") { initOnboardingProfile(); onboardingStep = 2; renderOnboarding(); return; }
+    // Skip leaves the step you're on: from the welcome, all of it; from what you'd work on, to the communities.
+    if (action === "skip" && onboardingStep === 1) { finishOnboarding(); return; }
+    if (action === "skip") { if (onboardingStep === 3) findOnboardingCommunities(); onboardingNext(onboardingStep === 2 ? 3 : 5); return; }
+    if (action === "back") { onboardingBack(); return; }
+    if (action === "to-profile") { initOnboardingProfile(); onboardingNext(2); return; }
+    if (action === "to-goal") { addCustomOnboardingInterest(true); findOnboardingCommunities(); startSetupTalk(); onboardingNext(4); return; }
+    if (action === "start-over") { startSetupTalk(true); showSetupTalk(); return; }
+    if (action === "enough") { state.createChat.asks = []; showSetupTalk(); return; }
+    if (action === "start-goal") { addOnboardingGoal(); onboardingNext(5); return; }
+    if (action === "no-goal") { onboardingNext(5); return; }
     if (action === "visibility") { syncOnboardingProfileFields(); onboardingProfilePrivacy = target.dataset.visibility === "private" ? "private" : "public"; renderOnboarding(); return; }
     if (action === "avatar-pick") { const inp = els.onboardingBody && els.onboardingBody.querySelector('[data-onboard-field="avatar"]'); if (inp) inp.click(); return; }
     if (action === "avatar-remove") { clearOnboardingAvatar(); return; }
@@ -1173,17 +1176,15 @@
     if (action === "interest") { toggleOnboardingInterest(target.dataset.interest, target.dataset.label); return; }
     if (action === "interest-remove") { removeOnboardingInterest(target.dataset.interest); return; }
     if (action === "interest-add") { addCustomOnboardingInterest(); return; }
-    if (action === "level") { syncOnboardingFields(); onboardingLevel = target.dataset.level || "start"; renderOnboarding(); return; }
-    if (action === "stay") { toggleOnboardingStay(target.dataset.stay); return; }
-    if (action === "build-suggestions") { startOnboardingSuggestions(); return; }
-    if (action === "copy-system") { onboardingCopyPublicSystem(target.dataset.system); return; }
     if (action === "join-community") { onboardingJoinCommunity(target.dataset.community); return; }
-    if (action === "done") {
-      // Keep what step 4 built: "Done" used to drop the generated system unless you'd also
-      // tapped "Add this system". Skipping it is now its own, explicit button.
-      if (onboardingDraft && !onboardingAddedSystemId) onboardingAddAiSystem();
-      state.activeView = "dashboard"; finishOnboarding(); return;
-    }
+    if (action === "done") { state.activeView = "dashboard"; finishOnboarding(); }
+  }
+
+  // A typed answer, or a change to the goal.
+  function handleOnboardingSubmit(event) {
+    event.preventDefault();
+    const text = els.onboardingBody.querySelector("#setupInput")?.value.trim();
+    if (text && !aiGenerating) answerCreate(text);
   }
 
   // Pressing Enter in the "add your own" field adds it as a removable interest chip.
@@ -1217,16 +1218,8 @@
     if (file) chooseOnboardingAvatar(file);
   }
 
-  // Persist the free-text answer before any re-render (innerHTML replace) wipes it.
-  function syncOnboardingFields() {
-    if (!els.onboardingBody) return;
-    const detail = els.onboardingBody.querySelector('[data-onboard-field="detail"]');
-    if (detail) onboardingDetail = detail.value;
-  }
-
   function toggleOnboardingInterest(key, label) {
     if (!key) return;
-    syncOnboardingFields();
     const index = onboardingInterests.findIndex((item) => item.key === key);
     if (index >= 0) onboardingInterests.splice(index, 1);
     else onboardingInterests.push({ key: key, label: label || key, custom: false });
@@ -1234,182 +1227,53 @@
   }
 
   function removeOnboardingInterest(key) {
-    syncOnboardingFields();
     onboardingInterests = onboardingInterests.filter((item) => item.key !== key);
     renderOnboarding();
   }
 
-  function addCustomOnboardingInterest() {
-    syncOnboardingFields();
+  // `leaving` = Continue with something still typed there: it counts.
+  function addCustomOnboardingInterest(leaving) {
     const field = els.onboardingBody && els.onboardingBody.querySelector('[data-onboard-field="custom"]');
     const label = field ? String(field.value || "").trim().slice(0, 40) : "";
-    if (!label) { if (field) field.focus(); return; }
+    if (!label) { if (field && !leaving) field.focus(); return; }
     const key = "custom:" + label.toLowerCase();
     if (!onboardingInterests.some((item) => item.key === key)) {
       onboardingInterests.push({ key: key, label: label, custom: true });
     }
+    if (leaving) return;
     renderOnboarding();
     const next = els.onboardingBody && els.onboardingBody.querySelector('[data-onboard-field="custom"]');
     if (next) next.focus();
   }
 
-  function toggleOnboardingStay(key) {
-    if (!key) return;
-    syncOnboardingFields();
-    if (onboardingStay.includes(key)) onboardingStay = onboardingStay.filter((item) => item !== key);
-    else onboardingStay = onboardingStay.concat(key);
-    renderOnboarding();
-  }
-
-  // Move to screen 3 and kick off generation + matching. Public systems match
-  // synchronously; the AI system and communities resolve asynchronously and patch
-  // the screen in as they land.
-  function startOnboardingSuggestions() {
-    syncOnboardingFields();
-    onboardingStep = 4;
-    onboardingDraft = null;
-    onboardingGenerating = true;
-    onboardingPublicMatches = matchOnboardingPublicSystems();
+  // Look for communities as soon as we know what you're into, so they're there when you get to them.
+  function findOnboardingCommunities() {
+    const run = ++onboardingRunSeq;   // a later search (other picks, another account) replaces this one
     onboardingCommunityMatches = [];
-    // Always look for communities when shared — with no interests (or too few matches)
-    // the search falls back to popular public communities, so the section is never empty.
     onboardingMatchesLoading = communitiesAreShared();
-    renderOnboarding();
-    runOnboardingSuggestions();
-  }
-
-  async function runOnboardingSuggestions() {
-    // Tag this run; a later one (re-entry, e.g. a different account in the same tab)
-    // supersedes it. A superseded run must not write results or clear the loading
-    // state — otherwise a stale fetch could render onto the new run's screen.
-    const myRun = ++onboardingRunSeq;
-    const isCurrent = () => myRun === onboardingRunSeq && onboardingActive && onboardingStep === 4;
-    if (onboardingMatchesLoading) {
-      Promise.resolve(matchOnboardingCommunities())
-        .then((rows) => { if (myRun === onboardingRunSeq) onboardingCommunityMatches = rows; })
-        .catch(() => { if (myRun === onboardingRunSeq) onboardingCommunityMatches = []; })
-        .then(() => {
-          if (myRun !== onboardingRunSeq) return;
-          onboardingMatchesLoading = false;
-          if (isCurrent()) renderOnboarding();
-        });
-    }
-    // Refresh the public-systems pool from the server (in case it loaded after sign-in
-    // or changed since), then re-derive the copy section. Both the state write and the
-    // render are run-token guarded so a superseded run can't clobber a newer account.
-    if (signalsReady()) {
-      Promise.resolve(loadPublicSystemsFromDb())
-        .then((mapped) => {
-          if (myRun !== onboardingRunSeq) return;
-          state.publicSystems = mapped;
-          onboardingPublicMatches = matchOnboardingPublicSystems();
-        })
-        .catch(() => {})
-        .then(() => { if (isCurrent()) renderOnboarding(); });
-    }
-    try {
-      const draft = await aiGenerateDraft(buildOnboardingAiInputs(), blankAiAdjustments(), "personal");
-      if (myRun === onboardingRunSeq) onboardingDraft = draft;
-    } catch (error) {
-      if (myRun === onboardingRunSeq) onboardingDraft = null;
-    } finally {
-      if (myRun === onboardingRunSeq) {
-        onboardingGenerating = false;
-        if (isCurrent()) renderOnboarding();
-      }
-    }
-  }
-
-  // Public systems for the "copy" section, reusing the Build search pool
-  // (getBuildPublicSystems + matchesSystemSearch) — which now includes other public
-  // profiles' public systems loaded from the server (loadPublicSystemsFromDb) plus the
-  // user's own public systems. Interest matches first; if fewer than ONBOARD_MIN_PICKS,
-  // top up with popular systems from the same pool (tagged _popular). Deduped, capped at
-  // ONBOARD_PICKS_CAP. Empty only when the pool is genuinely empty (zero public systems).
-  // Same content → same card. public_systems carries many identical rows from different
-  // owners (e.g. seven "Lifestyle baseline"), so deduping by id alone leaves duplicates.
-  // Key on normalized title + category (case/whitespace-insensitive).
-  function publicSystemContentKey(system) {
-    const norm = (value) => String(value || "").toLowerCase().replace(/\s+/g, " ").trim();
-    return `${norm(system.title)}|${norm(system.category)}`;
-  }
-
-  // Collapse same-content systems to one, keeping the most-copied representative (then the
-  // richest rule set; first-seen wins on a full tie). Original pool order is preserved.
-  function dedupePublicSystemsByContent(list) {
-    const hasContent = (key) => key.replace(/\|/g, "").trim().length > 0;
-    const bestByKey = new Map();
-    list.forEach((system) => {
-      const key = publicSystemContentKey(system);
-      if (!hasContent(key)) return; // keyless rows are never collapsed
-      const current = bestByKey.get(key);
-      const better = !current
-        || (system.copyCount || 0) > (current.copyCount || 0)
-        || ((system.copyCount || 0) === (current.copyCount || 0)
-            && (system.rules || []).length > (current.rules || []).length);
-      if (better) bestByKey.set(key, system);
-    });
-    const chosen = new Set(bestByKey.values());
-    return list.filter((system) => {
-      const key = publicSystemContentKey(system);
-      return !hasContent(key) || chosen.has(system);
+    if (!onboardingMatchesLoading) return;
+    Promise.resolve(matchOnboardingCommunities()).catch(() => []).then((rows) => {
+      if (run !== onboardingRunSeq) return;
+      onboardingCommunityMatches = rows;
+      onboardingMatchesLoading = false;
+      if (onboardingActive && onboardingStep === 5) renderOnboarding();
     });
   }
 
-  function matchOnboardingPublicSystems() {
-    // Exclude the user's own public systems — "Public systems you can copy" is about
-    // discovering OTHER people's (the Build search still shows your own).
-    const pool = dedupePublicSystemsByContent(
-      getBuildPublicSystems().filter((system) => system.ownerId !== "me")
-    );
-    if (!pool.length) return [];
-    const seen = new Set();
-    const out = [];
-    onboardingInterests.forEach((interest) => {
-      const query = String(interest.label || "").toLowerCase();
-      if (!query) return;
-      pool.forEach((system) => {
-        if (seen.has(system.id) || !matchesSystemSearch(system, query)) return;
-        seen.add(system.id);
-        out.push({ ...system, _popular: false });
-      });
-    });
-    if (out.length < ONBOARD_MIN_PICKS) {
-      popularOnboardingSystems(pool).forEach((system) => {
-        if (out.length >= ONBOARD_PICKS_CAP || seen.has(system.id)) return;
-        seen.add(system.id);
-        out.push({ ...system, _popular: true });
-      });
-    }
-    return out.slice(0, ONBOARD_PICKS_CAP);
-  }
-
-  // Rank the public-systems pool for the "Popular" fallback: server-backed systems by
-  // real copy count first, then a richer rule set (the proxy for local/own systems with
-  // no copy count), then title for a deterministic tiebreak.
-  function popularOnboardingSystems(pool) {
-    return [...pool].sort((a, b) =>
-      ((b.copyCount || 0) - (a.copyCount || 0)) ||
-      ((b.rules || []).length - (a.rules || []).length) ||
-      String(a.title || "").localeCompare(String(b.title || "")));
-  }
-
-  // Public communities for the "join" section. Interest matches via search_communities
-  // first; if fewer than ONBOARD_MIN_PICKS, top up with popular public communities
-  // (popular_communities RPC, ordered by member count, tagged _popular). Public-tier,
-  // not already-joined, deduped, capped at ONBOARD_PICKS_CAP. Empty only when the app
-  // has genuinely zero public communities.
+  // Public communities to join. Interest matches via search_communities first; if fewer than
+  // ONBOARD_MIN_PICKS, top up with popular ones (popular_communities, by member count). Public only,
+  // not already joined, each once, capped at ONBOARD_PICKS_CAP. Empty only when there are none at all.
   async function matchOnboardingCommunities() {
     if (!communitiesAreShared() || !window.PointwellSignals || typeof window.PointwellSignals.searchCommunities !== "function") return [];
     const seen = new Set();
     const out = [];
-    const addRow = (row, popular) => {
+    const addRow = (row) => {
       if (out.length >= ONBOARD_PICKS_CAP || !row || row.visibility !== "public") return;
       if (row.is_member || isCommunityJoined(row.id)) return;
       const id = String(row.id);
       if (seen.has(id)) return;
       seen.add(id);
-      out.push({ ...row, _popular: popular });
+      out.push(row);
     };
     // 1) Interest matches.
     const queries = onboardingInterests
@@ -1419,54 +1283,30 @@
     if (queries.length) {
       const lists = await Promise.all(queries.map((query) =>
         Promise.resolve(window.PointwellSignals.searchCommunities(query)).catch(() => [])));
-      lists.forEach((rows) => (Array.isArray(rows) ? rows : []).forEach((row) => addRow(row, false)));
+      // One from each before a second from any, so everything you picked gets a look in.
+      const found = lists.map((rows) => Array.isArray(rows) ? rows : []);
+      for (let i = 0; found.some((rows) => rows[i]); i++) found.forEach((rows, n) => addRow(rows[i] && { ...rows[i], _for: queries[n] }));
     }
     // 2) Popular fallback to keep the section populated.
     if (out.length < ONBOARD_MIN_PICKS && typeof window.PointwellSignals.popularCommunities === "function") {
       const popular = await Promise.resolve(window.PointwellSignals.popularCommunities(12)).catch(() => []);
-      (Array.isArray(popular) ? popular : []).forEach((row) => addRow(row, true));
+      (Array.isArray(popular) ? popular : []).forEach(addRow);
     }
-    return out.slice(0, ONBOARD_PICKS_CAP);
+    return out;
   }
 
-  // "Add" the AI system through the normal creation path (mirrors startStarterSystem):
-  // clone into a fresh private system, make it the active tracker, mark it added.
-  // Stays in onboarding so the user can also Copy/Join before tapping Done.
-  function onboardingAddAiSystem() {
-    if (!onboardingDraft) return;
-    const source = normalizeSystem(onboardingDraft);
-    const system = cloneSystem(source, onboardingDraft.title || "My goal");
-    system.aiDomain = source.aiDomain || "ai";
-    state.systems.unshift(system);
-    state.selectedSystemId = system.id;
-    state.trackerSystemId = system.id;
-    state.systemEditorOpen = false;
-    state.buildMode = "home";
-    state.activeView = "dashboard";
-    onboardingAddedSystemId = system.id;
+  // "Start with this goal": yours from now on, whatever you do with the last step.
+  function addOnboardingGoal() {
+    if (onboardingGoal || !state.aiDraftSystem) return;
+    const draft = normalizeSystem(state.aiDraftSystem);
+    const goal = cloneSystem(draft, draft.title || "My first goal");
+    recordAiSave(draft);
+    state.systems.unshift(goal);
+    state.selectedSystemId = goal.id;
+    state.trackerSystemId = goal.id;
+    onboardingGoal = goal;
+    clearDraft();
     saveState();
-    showToast("Added to your goals");
-    renderOnboarding();
-  }
-
-  // Copy a matched public system into the user's systems WITHOUT leaving onboarding
-  // (the core of copyPublicSystem, minus its view/editor navigation).
-  function onboardingCopyPublicSystem(id) {
-    const source = (onboardingPublicMatches || []).find((system) => system.id === id);
-    if (!source) return;
-    const copy = cloneSystem(source, `${source.title} remix`);
-    copy.ownerId = "me";
-    copy.ownerName = state.profile.name;
-    copy.visibility = "private";
-    state.systems.unshift(copy);
-    state.selectedSystemId = copy.id;
-    state.trackerSystemId = copy.id;
-    state.activeView = "dashboard";
-    if (!onboardingCopiedIds.includes(id)) onboardingCopiedIds.push(id);
-    bumpPublicSystemCopy(source);
-    saveState();
-    showToast("Copied to your goals");
-    renderOnboarding();
   }
 
   // Join a matched community WITHOUT leaving onboarding — uses the low-level join
@@ -1477,26 +1317,28 @@
     const res = await window.PointwellSignals.joinCommunity(communityId, state.account.userId, "member");
     if (res && res.error) { showToast(communityDbError(res.error, "Couldn't join that community")); return; }
     onboardingJoinedIds.push(communityId);
-    if (onboardingActive && onboardingStep === 4) renderOnboarding();
+    if (onboardingActive && onboardingStep === 5) renderOnboarding();
     // Resync state.communities in the background so the joined community is present
     // when the user lands; render() runs behind the overlay, so it's invisible here.
     Promise.resolve(loadCommunitiesFromDb()).catch(() => {});
   }
 
-  function finishOnboarding(opts) {
-    opts = opts || {};
+  function finishOnboarding() {
     onboardingActive = false;
     if (els.onboardingScreen) els.onboardingScreen.hidden = true;
     document.body.classList.remove("onboarding-locked");
+    if (state.createChat?.setup) clearDraft();
+    const steps = window.history.state?.deep || 0;
+    if (steps > 0) window.history.go(-steps);   // so Back from Today isn't a walk through steps you've finished
     // Persist the completed flag so onboarding never shows again for this account.
     if (signalsReady()) {
       window.PointwellSignals.setOnboardingCompleted(state.account.userId).then((result) => {
         if (result.error) showToast("Couldn’t save setup progress. You might see these steps again.");
       });
     }
-    if (opts.landing === "communities") state.activeView = "dashboard";
     syncHeaderHeight();
-    if (!opts.skipRender) { saveState(); render(); }
+    saveState();
+    render();
   }
 
   // ── Positive signals (kudos / motivation) + in-app notifications ───────────
@@ -1723,7 +1565,7 @@
     const challengeIncoming = ready ? myIncomingChallenges().length : 0; // pending challenges sent TO me
     const bellBadge = bellUnread + requestCount + challengeIncoming + (ready ? milestonesUnseen() : 0);
     // Each badge is its own live count: Alerts bell = activity about me (NEVER direct
-    // messages), Chats = unread DMs, and the Friends tab = pending friend requests.
+    // messages), Chats = unread DMs, and Friends = pending friend requests.
     const fmt = (n) => (n > 9 ? "9+" : String(n));
     if (els.notifBellBadge) {
       els.notifBellBadge.textContent = fmt(bellBadge);
@@ -1741,7 +1583,7 @@
     if (els.chatsMarkAllButton) els.chatsMarkAllButton.hidden = chatsUnread === 0;
     els.navFriendsBadge.textContent = fmt(friendReqCount);
     els.navFriendsBadge.hidden = !friendReqCount;
-    els.navFriendsBadge.closest(".nav-tab").setAttribute("aria-label", friendReqCount ? `Friends, ${plural(friendReqCount, "request")}` : "Friends");
+    els.navFriendsBadge.closest("button").setAttribute("aria-label", friendReqCount ? `Friends, ${plural(friendReqCount, "request")}` : "Friends");
     renderOwnerRequests(ready);
     renderFriendRequests(ready);
     renderChats(ready);
@@ -2986,10 +2828,7 @@
       "worldBanner",
       "worldBannerImg",
       "worldCoverEdit",
-      "worldIcon",
-      "worldIconImg",
-      "worldIconFallback",
-      "worldIconEdit",
+
       "worldName",
       "worldSubtitle",
       "worldEditButton",
@@ -2998,8 +2837,7 @@
       "worldPostsPanel",
       "worldPosts",
       "worldTrendsPanel",
-      "worldCoverInput",
-      "worldIconInput",
+
       "backToCommunitiesButton",
       "inviteButton",
       "communitySettingsButton",
@@ -3237,6 +3075,7 @@
     if (els.onboardingScreen) els.onboardingScreen.addEventListener("keydown", handleOnboardingKeydown);
     if (els.onboardingScreen) els.onboardingScreen.addEventListener("input", handleOnboardingInput);
     if (els.onboardingScreen) els.onboardingScreen.addEventListener("change", handleOnboardingChange);
+    if (els.onboardingScreen) els.onboardingScreen.addEventListener("submit", handleOnboardingSubmit);
     if (els.notifBellButton) els.notifBellButton.addEventListener("click", (event) => {
       event.stopPropagation();
       toggleNotifPanel();
@@ -3361,6 +3200,7 @@
     } catch (e) { /* a sandboxed host can refuse; the on-screen Back still works */ }
   }
   window.addEventListener("popstate", (e) => {
+    if (onboardingActive) { onboardingShow(e.state?.setup || 1); return; }
     if (document.body.matches(".auth-locked,.onboarding-locked")) return;
     // Hardware Back with the check-in sheet open closes the sheet (its own history entry).
     if (worldsSheet) closeWorldsCheckinSheet({ fromPop: true });
@@ -3426,7 +3266,7 @@
 
   function renderChrome() {
     if (!els.views[state.activeView] || (state.activeView === "post-composer" && !postComposer)) state.activeView = "dashboard";
-    // Every screen belongs to a tab (or to your picture at the top), so you always know where you are.
+    // Every screen belongs to a tab (or to Friends at the top), so you always know where you are.
     let primary = state.activeView;
     if (primary === "post-composer") primary = postComposer?.returnView || "dashboard";
     if (primary.startsWith("community-")) primary = worldBackView || worldHomeTab();
@@ -3503,7 +3343,7 @@
       feed: "nav-animate-feed",
       dashboard: "nav-animate-feed",
       communities: "nav-animate-worlds",
-      people: "nav-animate-profile"
+      "profile-page": "nav-animate-profile"
     }[tab.dataset.view];
     if (!icon || !className) return;
 
@@ -4152,9 +3992,7 @@
         <span class="pg-main"><span class="pg-line"><strong>${escapeHtml(p.label)}</strong><small>${escapeHtml(progressText(p))}</small></span>${target > 0 ? `<span class="pg-bar" aria-hidden="true"><i style="width:${share}%"></i></span>` : ""}</span>
         ${action || (target > 0 && share < 100 ? "" : `<i class="pg-tick" aria-hidden="true">${svgIcon("check", "icon-sm")}</i>`)}</li>`;
   }
-  function progressListHtml(items) {
-    return items.length ? `<ul class="pg-list">${items.slice(0, 8).map((p) => progressRowHtml(p)).join("")}</ul>` : "";
-  }
+
   // What you've logged today, once each, however many places count it (`in` = which communities).
   // With a community's id, only what counts there.
   function todaysProgress(communityId) {
@@ -4767,13 +4605,25 @@
     return `<button type="button" class="fr-signal${sent ? " is-sent" : ""}" data-worlds-cheer="${escapeHtml(p.id)}"${sent ? " disabled" : ""} aria-label="${word} ${escapeHtml(p.name)}">${label}</button>`;
   }
 
+  function messageButton(userId, name) {
+    return `<button type="button" class="fr-icon" data-fr-message="${escapeHtml(String(userId))}" data-name="${escapeHtml(name)}" aria-label="Message ${escapeHtml(name)}">${svgIcon("message", "")}</button>`;
+  }
+  // Friends and public accounts take messages (the database decides). Someone private who isn't a
+  // friend yet: say so before you've written one, with the way to fix it.
+  async function messagePerson({ frMessage: userId, name }) {
+    const about = friends.has(userId) ? null : await Promise.resolve(window.PointwellSignals.getProfileOverview(userId)).catch(() => null);
+    if (about?.visibility === "private" && about.friend_status !== "friends") {
+      showToast(`${name.split(" ")[0]} takes messages from friends only`, friendAsked.has(userId) ? null : { label: "Add friend", onClick: () => sendFriendRequestTo(userId, name) });
+    } else openConversationFromPanel(userId, name);
+  }
+
   function friendRowHtml(p, last = lastLogged()) {
     const worlds = p.worlds.map((w) => w.name).join(", ");
     const { did, at } = personDid(p, last), said = didSay(did);
     const status = did.length ? escapeHtml(said[0].toUpperCase() + said.slice(1)) + (at ? ` · ${agoText(at)}` : "") : p.active ? "Checked in today" : p.worlds.length ? "Not yet today" : "Nothing shared yet today";
     const asked = friendAsked.has(String(p.userId));
     const action = p.isFriend
-      ? `${p.worlds.length ? personSignalButton(p) : ""}<button type="button" class="fr-icon" data-fr-message="${escapeHtml(String(p.userId))}" aria-label="Message ${escapeHtml(p.name)}">${svgIcon("message", "")}</button>`
+      ? `${p.worlds.length ? personSignalButton(p) : ""}${messageButton(p.userId, p.name)}`
       : `<button type="button" class="fr-signal" data-friend-add="${escapeHtml(String(p.userId))}" data-friend-name="${escapeHtml(p.name)}"${asked ? " disabled" : ""} aria-label="${asked ? "Requested" : "Add"} ${escapeHtml(p.name)}">${asked ? "Requested" : "Add"}</button>`;
     return `<li class="fr-row${p.active ? "" : " is-dim"}">
         <button type="button" class="fr-open" data-fr-open="${escapeHtml(p.id)}" data-fr-user="${escapeHtml(String(p.userId))}" aria-label="${escapeHtml(p.name)}, ${status}. Open profile">${personFace(p, "fr-face")}
@@ -4814,7 +4664,7 @@
     const signal = q("[data-worlds-cheer]");
     if (signal) { cheerWorldsPerson(signal.dataset.worldsCheer); return; }
     const message = q("[data-fr-message]");
-    if (message) { openConversationFromPanel(message.dataset.frMessage, message.closest(".fr-row").querySelector("strong").textContent); return; }
+    if (message) { messagePerson(message.dataset); return; }
     const add = q("[data-friend-add]");
     if (add) { sendFriendRequestTo(add.dataset.friendAdd, add.dataset.friendName); return; }
     const acceptUser = q("[data-friend-accept-user]");
@@ -5126,6 +4976,15 @@
   // What this tile should actually paint, resolved against the cover it really has. Returns
   // null for "plain tile" — which is also what a photo background degrades to if the cover was
   // removed, so a tile can never end up with an empty dark box where an image should be.
+  // A place has one picture: at the top of its page, on its tile, and small wherever it's listed.
+  // (Someone who only ever set the old small one keeps it, as that picture.)
+  function pictureOf(place) {
+    return { coverPath: place.coverUrl || place.cover_url || place.iconUrl || place.icon_url || "", bg: place.tileBg || place.tile_bg || null };
+  }
+  function worldPicture(t) {
+    const bg = worldTileBgFor(t);
+    return bg?.kind === "photo" ? bg.coverPath : "";
+  }
   function worldTileBgFor(t) {
     if (!t) return null;
     const cover = t.coverPath || "";
@@ -5156,7 +5015,7 @@
       const me = (community.members || []).find((m) => m.id === "me");
       const target = communityTarget(community);
       const myPoints = me ? communityMemberPointsOnDate(community, me, todayIso) : 0;
-      tiles.push({ type: "community", id: community.id, name: community.name || "Community", myPoints: myPoints, target: target, percent: progressPercent(myPoints, target), community: community, coverPath: community.coverUrl || community.cover_url || "", iconPath: community.iconUrl || community.icon_url || "", bg: community.tileBg || community.tile_bg || null, ownerIsMe: isCommunityAdmin(community) });
+      tiles.push({ type: "community", id: community.id, name: community.name || "Community", myPoints: myPoints, target: target, percent: progressPercent(myPoints, target), community: community, ...pictureOf(community), ownerIsMe: isCommunityAdmin(community) });
     });
     (state.systems || []).forEach((rawSystem) => {
       const system = normalizeSystem(rawSystem);
@@ -5164,7 +5023,7 @@
       const summary = calculateDashboardSummary(system, values);
       const myPoints = roundScore(summary.total);
       const target = numberOrDefault(summary.target && summary.target.total, 0);
-      tiles.push({ type: "personal", id: rawSystem.id, name: rawSystem.title || "System", myPoints: myPoints, target: target, percent: progressPercent(myPoints, target), toGo: Math.max(target - myPoints, 0), coverPath: rawSystem.coverUrl || "", iconPath: rawSystem.iconUrl || "", bg: rawSystem.tileBg || null, ownerIsMe: true });
+      tiles.push({ type: "personal", id: rawSystem.id, name: rawSystem.title || "System", myPoints: myPoints, target: target, percent: progressPercent(myPoints, target), toGo: Math.max(target - myPoints, 0), ...pictureOf(rawSystem), ownerIsMe: true });
     });
     return applyWorldLayout(tiles);
   }
@@ -6430,7 +6289,7 @@
   function newsHtml({ p, did, at, now, ahead }) {
     const name = p.name.split(" ")[0], says = now ? `is at ${now.what} right now` : p.done >= p.total && did.length > 1 ? "is all done for today" : didSay(did);
     const when = now ? `Started ${agoText(now.at)}` : [at && agoText(at), ahead > 1 && `${plural(ahead, "check-in")} ahead of last week`].filter(Boolean).join(" · ");
-    return `<li class="nw"><button type="button" class="nw-who" data-worlds-person-open="${escapeHtml(p.id)}" aria-label="${escapeHtml(`${name} ${says}. Open profile`)}">${personFace(p, "nw-face")}<span><span><b>${escapeHtml(name)}</b> ${escapeHtml(says)}</span>${when ? `<small>${when}</small>` : ""}</span></button>${p.active ? personSignalButton(p) : ""}</li>`;
+    return `<li class="nw"><button type="button" class="nw-who" data-worlds-person-open="${escapeHtml(p.id)}" aria-label="${escapeHtml(`${name} ${says}. Open profile`)}">${personFace(p, "nw-face")}<span><span><b>${escapeHtml(name)}</b> ${escapeHtml(says)}</span>${when ? `<small>${when}</small>` : ""}</span></button>${p.active ? personSignalButton(p) : ""}${messageButton(p.userId, p.name)}</li>`;
   }
   // Nobody to report on yet.
   function quietHtml({ leader }, mine) {
@@ -6602,6 +6461,7 @@
      A few things worth doing now, never the whole list: what you do most, what you usually do at this
      time of day, what you've started. Each says why it's there, from what's really logged. When you
      finish one it gets its tick, leaves, and the next thing you still have to do takes its place.
+     It's always three: Swap one trades the least pressing for something else (swapNext).
      Once everything you usually do is done the list says so, and anything after that is a bonus. */
   const NEXT_COUNT = 3;
   let nextNow = null;   // the last one worked out, see the end of nextUp
@@ -6626,19 +6486,34 @@
       Object.assign(c, { t, rule, full, most, words, usual, last: twin?.last || mine?.last || "", spare: !usual && !!twin && (twin.last === todayIso || found.has(twin.id)),
         score: (most + (started ? 1 : 0)) * (when === part ? 1.3 : when > part ? .8 : 1) });
     });
-    const saved = state.nextUp?.day === todayIso ? state.nextUp : { day: todayIso, ids: [] }, ids = saved.ids, extra = saved.more || 0;
+    const saved = state.nextUp?.day === todayIso ? state.nextUp : {}, ids = saved.ids || [], out = saved.out || [], stays = (c) => !out.includes(c.id);
     const left = all.filter((c) => !c.full && !c.spare).sort((a, b) => b.score - a.score || b.last.localeCompare(a.last)), done = all.filter((c) => c.full).length;
     const usual = left.filter((c) => c.usual), before = left.filter((c) => !c.usual && c.last);
     // What you do comes first, then what you've done before. Something you've never done gets one place, unless you ask for more.
     const fresh = tryNext(left.filter((c) => !c.usual && !c.last), all.filter((c) => c.most > 0), did).sort((a, b) => ids.includes(b.id) - ids.includes(a.id));
-    const queue = usual.concat(before, all.some((c) => c.usual) ? fresh.slice(0, 1 + extra) : fresh);
-    const open = Math.min(queue.length, Math.max(usual.length, NEXT_COUNT - done));
+    // What you swapped out waits at the back in its turn, and isn't something you still have to do today, even when it comes round again.
+    const queue = usual.concat(before, all.some((c) => c.usual) ? fresh.filter(stays).slice(0, 1) : fresh).filter(stays).concat(out.map((id) => left.find((c) => c.id === id)).filter(Boolean));
+    const open = Math.min(queue.length, Math.max(usual.filter(stays).length, NEXT_COUNT - done));
     // `rows` = what shows: the best of them, with the one you just ticked until things settle. Whatever takes a place that's free stays in it.
     const held = ids.map((id) => found.get(id)).filter((c) => c?.full && settleTimer && todayPlaces.next?.includes(c.id));
-    const best = queue.slice(0, Math.max(0, (open ? NEXT_COUNT : 1) + extra - held.length)), joining = best.filter((c) => !ids.includes(c.id));
+    const best = queue.slice(0, Math.max(0, (open ? NEXT_COUNT : 1) - held.length)), joining = best.filter((c) => !ids.includes(c.id));
     const rows = ids.map((id) => found.get(id)).map((c) => held.includes(c) || best.includes(c) ? c : joining.shift()).filter(Boolean).concat(joining);
-    if (!communitiesLoading()) state.nextUp = { day: todayIso, more: extra, ids: rows.map((c) => c.id) };
-    return nextNow = { list: rows.filter((c) => !c.full), rows, open, held: held.length, all: done, more: usual.length + before.length + fresh.length > best.length };
+    if (!communitiesLoading()) state.nextUp = { day: todayIso, ids: rows.map((c) => c.id), out };
+    return nextNow = { list: rows.filter((c) => !c.full), rows, open, held: held.length, all: done, spare: usual.concat(before, fresh).filter((c) => !rows.includes(c)) };
+  }
+  /* Swap one: the least pressing of the three goes (something new first, then what you do least; never
+     what you've started or what a group or a place is waiting on, unless that's all there is), and the
+     best one not shown today takes its spot. Keep going and it comes round again. */
+  function swapNext() {
+    const { list, spare } = nextNow, was = state.nextUp, out = was.out || [];
+    const holds = (c) => (c.places.some((p) => p.started) ? 100 : 0) + (c.pressing ? 50 : 0) + (c.fresh ? 0 : 10) + c.score;
+    const goes = list.slice().sort((a, b) => holds(a) - holds(b))[0];
+    const comes = spare.find((c) => !out.includes(c.id)) || out.map((id) => spare.find((c) => c.id === id)).find(Boolean);
+    if (!goes || !comes) return;
+    const show = (next) => { state.nextUp = next; renderWorldGrid(); saveState(); };
+    show({ day: todayIso, ids: was.ids.map((id) => id === goes.id ? comes.id : id), out: out.filter((id) => id === comes.id).concat(out.filter((id) => id !== comes.id && id !== goes.id), goes.id) });
+    comeIn(els.worldGrid.querySelector(`[data-nx="${cssEscapeAttr(comes.id)}"]`));
+    showToast(`Swapped ${checkinName(goes.rule)} for ${checkinName(comes.rule)}`, { label: "Undo", onClick: () => show(was) });
   }
   /* Never done it: worth trying when others did it today, or when it's like something you do. Best
      first, and each remembers which (`fresh`). Nothing medical is suggested on anyone's account, and
@@ -6704,6 +6579,7 @@
       const [n, habit] = pickReason(c), names = did.get(c.id) || [], own = !names.length || (n > 3 && !runs++);
       const group = c.places.map((p) => p.t).find((t) => t.type === "community" && streaks[t.id] > 1 && !saved.has(t.id) && (active.get(t.id)?.size || 0) < 2 && !active.get(t.id)?.has("me"));
       if (group) saved.add(group.id);
+      c.pressing = !!group || c === pass;
       const mine = habit.replace(/^You’(re on|ve done it) |\.$/g, "") || (c.last ? `Last time was in ${lastMonth(c.last)}` : c.places.map((p) => p.t.name).join(", "));
       [c.why, c.plain] = group ? [`${streaks[group.id]}-day group streak`, "keeps a group streak going"]
         : c === pass ? [`Puts you ahead of ${race.name}`, "moves them up a place in the standings"]
@@ -6716,25 +6592,30 @@
   function nextSay({ list, open, all }) {
     if (!open) return "That’s your list done.";
     const name = (c) => `<b>${escapeHtml(checkinName(c.rule).replace(/^(log|track|record) (?=\S)/i, ""))}</b>`;
-    if (all) return open > 1 ? `${open} to go.` : list.length > 1 ? `Just ${name(list.find((c) => c.usual) || list[0])} left. The rest is extra.` : "One to go.";
+    // Three things show even when fewer finish your list: then it names the ones that do.
+    if (all && open < list.length) {
+      const [a, b] = list.filter((c) => c.usual).concat(list.filter((c) => !c.usual));
+      return open > 1 ? `${name(a)} and ${name(b)} to go. The rest is extra.` : `Just ${name(a)} left. The rest is extra.`;
+    }
+    if (all) return open > 1 ? `${open} to go.` : "One to go.";
     const first = list.find((c) => c.most > 0 && !c.places.some((p) => p.started)), more = Math.min(open, list.length) - 1;
     if (!first) return "Small things to get you going.";
     return `${new Date().getHours() >= 18 ? "Still time for" : "Don’t forget"} ${name(first)}${more > 0 ? ` and ${more} more` : ""}.`;
   }
   function nextUpHtml(next) {
-    const { rows, open, held, all, more } = next, ai = briefToday();
+    const { rows, open, held, all, spare } = next, ai = briefToday();
     if (!rows.length && !all) return "";
     const count = all ? `<button type="button" class="td-new" data-week-today aria-label="${all} done today. See them">${all} done${svgIcon("chevron-right", "icon-sm")}</button>` : "";
-    const add = more ? `<button type="button" class="td-all" data-nx-more data-td-focus="more" data-td-place="more">${svgIcon("sparkle", "icon-sm")}One more thing</button>` : "";
+    const swap = spare.length && rows.length ? `<button type="button" class="td-all" data-nx-swap data-td-focus="swap" data-td-place="swap">${svgIcon("swap", "icon-sm")}${rows.length > 1 ? "Swap one for something else" : "Something else"}</button>` : "";
     const list = rows.length ? `<ul class="td-rows">${sinkDone("next", rows, (c) => c.id, (c) => c.full).map((c) => todayRowHtml(c.t, worldTileKey(c.t), c.rule, { next: c })).join("")}</ul>` : "";
     if (!open && !held) return `<section class="nx is-done" aria-label="Up next">
-        <span class="nx-tick" aria-hidden="true">${svgIcon("check", "")}</span><h3>${list ? "Your list is done" : "That’s everything for today"}</h3><p>${list ? "Anything more is a bonus." : "No tasks left. Enjoy the rest of your day."}</p>${dayToPost() ? `<button type="button" class="br-post" data-post-day>${FEED_SHARE_SVG}Post your day</button>` : `<p class="nx-posted">${svgIcon("check", "icon-sm")}Your day is posted</p>`}${count}${list}${add}
+        <span class="nx-tick" aria-hidden="true">${svgIcon("check", "")}</span><h3>${list ? "Your list is done" : "That’s everything for today"}</h3><p>${list ? "Anything more is a bonus." : "No tasks left. Enjoy the rest of your day."}</p>${dayToPost() ? `<button type="button" class="br-post" data-post-day>${FEED_SHARE_SVG}Post your day</button>` : `<p class="nx-posted">${svgIcon("check", "icon-sm")}Your day is posted</p>`}${count}${list}${swap}
       </section>`;
     const say = open && ai.nextKey === JSON.stringify(nextFacts(next)) && briefAiHtml(ai.next) || nextSay(next);
     return `<section class="nx" aria-label="Up next">
         <header><h3>Up next</h3>${count}${say ? `<p>${say}</p>` : ""}</header>
         ${list}
-        ${add}
+        ${swap}
       </section>`;
   }
   // What was done on a day, one line each. Yesterday's recap and a tapped day in Trends share it.
@@ -6818,6 +6699,68 @@
     const { member: m, what, when, live } = latest;
     return `<span class="cm-latest${live ? " is-live" : ""}">${renderAvatar({ className: "td-face", name: m.name, avatarUrl: m.avatarUrl, color: m.color || avatarColor(m.name) })}<span><b>${escapeHtml(memberFirstName(m))}</b><small><span>${escapeHtml(what)}</span><i>${when}</i></small></span></span>`;
   }
+  /* What the others have done and said there, today and yesterday: one line at the top of a community's page
+     that moves on by itself. Whoever has a timer running, then everyone's latest, then their next
+     ones, so one busy person isn't all of it. */
+  const NEWS_MAX = 6, NEWS_EVERY = 4500;
+  let newsLine = { id: "", at: 0, list: [], timer: 0 };
+  function communityNews(community) {
+    const people = new Map((community.members || []).filter((m) => m.id !== "me" && !blockedPeople?.has(String(m.userId || m.id))).map((m) => [String(m.userId || m.id), m]));
+    const rules = new Map(normalizeSystem(community.system || { rules: [] }).rules.filter(isCheckin).map((r) => [r.id, r]));
+    const did = new Map(), from = offsetDate(-1);
+    (state.communityEntries || []).forEach((e) => {
+      const m = people.get(String(e.userId)), rule = rules.get(e.ruleId), day = entryDateKey(e), at = Date.parse(e.timestamp) || 0;
+      if (e.communityId !== community.id || !m || !rule || !(Number(e.amount) > 0) || day < from || day > todayIso) return;
+      const key = `${m.id}|${day}|${rule.id}`;
+      if (at >= (did.get(key)?.at || 0)) did.set(key, { m, rule, day, at });
+    });
+    (communityPostsByCommunity[community.id] || []).concat(communityActivityByCommunity[community.id] || []).forEach(({ entry, when }) => {
+      const m = people.get(String(entry.userId)), at = Date.parse(when) || 0, day = activityDayOf(when);
+      if (m && (entry.message || entry.photoPath) && day >= from) did.set(`post|${entry.id}`, { m, post: entry, day, at });
+    });
+    liveTimers.forEach((x) => {
+      const m = people.get(String(x.user_id)), rule = rules.get(x.rule_id), at = Date.parse(x.started_at);
+      if (x.community_id === community.id && m && rule && timerSeconds(at) < TIMER_MAX) did.set(`${m.id}|now`, { m, rule, now: at, at: Infinity });
+    });
+    const turns = new Map();
+    return [...did.values()].sort((a, b) => b.at - a.at).map((n) => {
+      const turn = turns.get(n.m.id) || 0;
+      turns.set(n.m.id, turn + 1);
+      return { ...n, turn, id: `${n.m.id}|${n.at}`, says: newsSays(community, n, rules, turn) };
+    }).sort((a, b) => a.turn - b.turn || b.at - a.at).slice(0, NEWS_MAX);
+  }
+  function newsSays(community, { m, rule, day, now, post }, rules, turn) {
+    if (post) return post.message ? `“${post.message}”` : "added a photo";
+    if (now) return `is at ${checkinName(rule)} right now`;
+    const values = communityValuesForMember(community.id, m.id, day) || {};
+    if (!turn && day === todayIso && rules.size > 1 && [...rules.keys()].every((id) => values[id] > 0)) return "is all done for today";
+    const what = didText(rule, values[rule.id]), amount = wtRuleIsCounter(rule) ? wtAmount(values[rule.id], rule) : "";
+    return `logged ${what}${amount && what !== amount ? `, ${amount}` : ""}`;
+  }
+  function newsLineHtml() {
+    const n = newsLine.list[newsLine.at % newsLine.list.length], name = memberFirstName(n.m);
+    const when = n.now ? `Started ${agoText(n.now)}` : n.day === todayIso ? agoText(n.at) : "Yesterday";
+    return `<button type="button" class="wd-news${n.now ? " is-live" : ""}" data-hub-tab="feed" aria-label="${escapeHtml(`${name} ${n.says}. ${when}. See Activity`)}">${renderAvatar({ className: "td-face", name: n.m.name, avatarUrl: n.m.avatarUrl, color: n.m.color || avatarColor(n.m.name) })}<span><span><b>${escapeHtml(name)}</b> ${escapeHtml(n.says)}</span><small>${when}</small></span></button>`;
+  }
+  // Something new goes first. It waits while you're on it, and stays put with reduced motion on.
+  function communityNewsHtml(community) {
+    const list = communityNews(community);
+    if (newsLine.id !== community.id || newsLine.list[0]?.id !== list[0]?.id) newsLine.at = 0;
+    Object.assign(newsLine, { id: community.id, list });
+    clearTimeout(newsLine.timer);
+    if (list.length > 1 && !worldsReducedMotion()) newsLine.timer = setTimeout(nextNews, NEWS_EVERY);
+    return list.length ? newsLineHtml() : "";
+  }
+  function nextNews() {
+    const line = els.worldChips.querySelector(".wd-news");
+    if (!line || state.activeView !== "community-detail") return;   // drawing the page again starts it
+    if (!document.hidden && document.activeElement !== line && !(window.matchMedia("(hover: hover)").matches && line.matches(":hover"))) {
+      newsLine.at += 1;
+      line.outerHTML = newsLineHtml();
+      els.worldChips.querySelector(".wd-news").classList.add("is-next");
+    }
+    newsLine.timer = setTimeout(nextNews, NEWS_EVERY);
+  }
   // The top three, and always you: outside it, you take the third row.
   function worldBoardRows(ranked) {
     const me = ranked.find((x) => x.m.id === "me");
@@ -6859,7 +6802,7 @@
       : `<span class="cm-in${n ? "" : " is-quiet"}">${faces.length ? `<span class="td-stack">${faces.map((m) => renderAvatar({ className: "td-face", name: m.name, avatarUrl: m.avatarUrl, color: m.color || avatarColor(m.name) })).join("")}</span>` : ""}${pulse}</span>`;
     return `<button type="button" class="world-tile cm-tile${bg ? " has-bg" : ""}" data-color="${worldFaceColor(t.id)}" data-world-key="${escapeHtml(worldTileKey(t))}" data-world-open aria-label="${escapeHtml(label)}">
         ${worldTileBgHtml(bg)}
-        <span class="cm-top">${worldFaceHtml(t)}${worldsArranging ? `<span class="cm-pen">${svgIcon("edit", "")}</span>` : c.total ? checkinRing(c, "is-tile", worldTileKey(t)) : ""}</span>
+        <span class="cm-top">${worldPicture(t) ? "" : worldFaceHtml(t)}${worldsArranging ? `<span class="cm-pen">${svgIcon("edit", "")}</span>` : c.total ? checkinRing(c, "is-tile", worldTileKey(t)) : ""}</span>
         <span class="cm-name"><strong>${escapeHtml(t.name)}</strong><small>${rank ? `<span class="cm-rank${rank === 1 ? " is-first" : ""}"><b>#${rank}</b> this week</span>` : place}${!community && streak > 1 ? ` <em class="td-fire">${svgIcon("flame", "icon-sm")}${streak}</em>` : ""}</small></span>
         ${body ? `<span class="cm-body" aria-hidden="true">${body}</span>` : ""}
       </button>`;
@@ -7135,7 +7078,7 @@
     return `<div class="cz-acts">
         ${t.type === "community" ? act("invite", "user-plus", "Invite") : ""}
         ${act("settings", t.ownerIsMe ? "edit" : "flag", t.type === "personal" ? "Edit check-ins" : t.ownerIsMe ? "Settings" : "About")}
-        ${worldBgCanEdit(t) ? act("background", "image", "Background") : ""}
+        ${worldBgCanEdit(t) ? act("background", "image", "Picture") : ""}
       </div>`;
   }
   function customizeDo(what, key) {
@@ -7288,6 +7231,8 @@
     }
     const cheer = q("[data-worlds-cheer]");
     if (cheer) { cheerWorldsPerson(cheer.dataset.worldsCheer); return; }
+    const message = q("[data-fr-message]");
+    if (message) { messagePerson(message.dataset); return; }
     const popen = q("[data-worlds-person-open]");
     if (popen) { openWorldsPerson(popen.dataset.worldsPersonOpen); return; }
     const custom = q("[data-td-custom]");
@@ -7297,12 +7242,7 @@
     const add = q("[data-world-add]");
     if (add) { openAddWorld(add.dataset.worldAdd); return; }
 
-    if (q("[data-nx-more]")) {
-      state.nextUp.more = (state.nextUp.more || 0) + 1;
-      renderWorldGrid();
-      saveState();
-      return;
-    }
+    if (q("[data-nx-swap]")) { swapNext(); return; }
     // In Up next one row can stand for the same check-in in several places: `also` is the others.
     const card = q("[data-world-key]"), pick = nextNow?.rows.find((c) => c.id === q("[data-nx]")?.dataset.nx);
     const key = card ? card.dataset.worldKey : pick && worldTileKey(pick.t);
@@ -7348,6 +7288,7 @@
     state.scoreContext = "community:" + id;
     saveState();
     openCommunityFromScore(); // sets selectedCommunityId + community-detail view + renders
+    freshCommunities();
   }
 
   // A personal world opens the SAME detail view (branched to the personal body) — tap a tile to
@@ -7589,22 +7530,7 @@
   // people/community query lands or a "view details" toggles.
   function refreshSearchSurfaces() {
     if (state.activeView === "search") renderHeaderSearchResults();
-    // Onboarding's "Find your friends" list shares the same people search; update just the list
-    // so the input keeps focus and its text.
-    const op = document.getElementById("onboardPeopleResults");
-    if (op && onboardingActive) op.innerHTML = renderPeopleSection(onboardingPeopleQuery);
   }
-  document.addEventListener("input", (e) => {
-    const i = e.target.closest && e.target.closest("[data-onboard-people]");
-    if (!i) return;
-    onboardingPeopleQuery = i.value;
-    runPeopleSearch(i.value);
-  });
-  document.addEventListener("click", (e) => {
-    const b = e.target.closest && e.target.closest("#onboardPeopleResults [data-add-friend-id]");
-    if (!b) return;
-    sendFriendRequestTo(b.dataset.addFriendId, b.dataset.addFriendName || "");
-  });
 
   // Shared result-card handlers — identical for both search surfaces (reuse existing handlers).
   function bindSearchResultActions(container, systems) {
@@ -7782,6 +7708,7 @@
   const ICONS = {
     home: '<path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-7h-6v7H4a1 1 0 0 1-1-1z"/>',
     grip: '<path d="M5 9h14M5 15h14"/>',
+    gear: '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>',
     sliders: '<path d="M4 7h9m5 0h2M4 17h3m5 0h8"/><circle cx="15.5" cy="7" r="2.5"/><circle cx="9.5" cy="17" r="2.5"/>',
     trash: '<path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m3 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M10 11v6M14 11v6"/>',
     feed: '<path d="M4 6h16M4 12h16M4 18h10"/>',
@@ -7804,6 +7731,7 @@
     flame: '<path d="M12 22c4.4 0 7-2.8 7-6.5 0-3.2-2-5-3.5-6.5C14 7.5 13.5 5.5 14 3c-3 1.5-4.5 3.5-5 6-.3-.8-.5-1.8-.4-3C6.5 7.6 5 10 5 13.5 5 19.2 7.6 22 12 22z"/>',
     sparkle: '<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9zM19 16v4M17 18h4"/>',
     edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
+    swap: '<path d="M7 4 3 8l4 4M3 8h15"/><path d="m17 12 4 4-4 4M21 16H6"/>',
     globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18"/>',
     swords: '<g><path d="M14.5 17.5 3 6V3h3l11.5 11.5M13 19l6-6M16 16l4 4M19 21l2-2"/></g><g><path d="M14.5 6.5 18 3h3v3l-3.5 3.5M5 14l4 4M7 17l-3 3M3 19l2 2"/></g>',
     trophy: '<path d="M8 21h8M12 17v4M7 4h10v6a5 5 0 0 1-10 0zM7 6H4v2a3 3 0 0 0 3 3M17 6h3v2a3 3 0 0 1-3 3"/>',
@@ -7923,9 +7851,10 @@
     if (/\bgoals?\b|habit|routine/.test(s)) return "flag";
     return "target";
   }
-  /* A community's or goal's face wherever it's listed: the picture its owner chose, or a colored
-     badge with an icon for what it's called, else its initials. Squares are places, circles are
-     people. Colors follow the id, and move along when an earlier one of yours has it already. */
+  /* A community's or goal's face wherever it's listed: its picture, or a colored badge with an icon
+     for what it's called, else its initials. Squares are places, circles are people. Its own page and
+     its tile show the picture itself, so there's no second one there. Colors follow the id, and move
+     along when an earlier one of yours has it already. */
   const WORLD_FACE_COLORS = 8;
   function worldFaceColor(id) {
     const own = (x) => Array.from(String(x)).reduce((n, ch) => (n * 31 + ch.charCodeAt(0)) >>> 0, 7) % WORLD_FACE_COLORS;
@@ -7942,11 +7871,12 @@
     const key = ruleIconKey(name);
     return key === "target" ? escapeHtml(getInitials(name)) : svgIcon(key, "");
   }
-  function worldFaceHtml(w, cls) {
-    return `<span class="wf${cls ? " " + cls : ""}" data-color="${worldFaceColor(w.id)}" aria-hidden="true">${worldFaceMark(w.name)}${w.iconPath ? `<img alt="" hidden data-world-face="${escapeHtml(w.iconPath)}">` : ""}</span>`;
+  function worldFaceHtml(w) {
+    const picture = worldPicture(w);
+    return `<span class="wf" data-color="${worldFaceColor(w.id)}" aria-hidden="true">${worldFaceMark(w.name)}${picture ? `<img alt="" hidden data-world-face="${escapeHtml(picture)}">` : ""}</span>`;
   }
   function communityFaceHtml(c) {
-    return worldFaceHtml({ id: c.id, name: c.name || "Community", iconPath: c.iconUrl || "" });
+    return worldFaceHtml({ id: c.id, name: c.name || "Community", ...pictureOf(c) });
   }
   function paintWorldFaces(root) {
     root.querySelectorAll("[data-world-face]").forEach((img) => paintWorldMediaSlot(img.dataset.worldFace, img.parentElement, img, () => !img.isConnected));
@@ -8045,9 +7975,26 @@
   // state.createChat = { open, turns: [{ role, text }], rounds, asks, at, picked, told, note }
   const CHAT_ROUNDS = 2;   // rounds of questions; after that it only does what you ask (create-chat says the same)
   const CHAT_SKIP = "You pick";
+  const SETUP_ASKS = 2;    // questions AI gets in setup, after the two it starts with
+  let chatAskSeq = 0;      // the newest ask; an older answer is dropped
 
   function newCreateChat(open) {
     return { open: open, turns: [], rounds: open ? 0 : CHAT_ROUNDS, asks: [], at: 0, picked: [], told: false, note: "" };
+  }
+
+  // The talk itself, on the Create page and in setup: what was said, then the question being asked and its answers.
+  function chatLogHtml(chat, waiting) {
+    const ask = !aiGenerating && chat.asks[chat.at];
+    return `<div class="cc-log" role="log">${chat.turns.filter((t) => !t.quiet).map((t) => `<p class="message-bubble ${t.role === "user" ? "mine" : "theirs"}">${escapeHtml(t.text)}</p>`).join("")}
+        ${aiGenerating ? `<p class="message-bubble theirs cc-wait">${waiting}<i></i><i></i><i></i></p>` : ""}
+        ${ask ? `<p class="message-bubble theirs" id="chatAsk">${escapeHtml(ask.ask)}</p>` : ""}</div>
+      ${ask ? `<div class="pc-auds cc-options" role="group" aria-labelledby="chatAsk">${ask.options.map((o, i) => `<button type="button" class="pc-aud" data-chat-pick="${i}"${ask.many ? ` aria-pressed="${chat.picked.includes(i)}"` : ""}>${escapeHtml(o)}</button>`).join("")}
+        ${ask.many && chat.picked.length ? `<button type="button" class="pc-aud is-send" data-chat-send>Send</button>` : ask.own ? "" : `<button type="button" class="pc-aud is-skip" data-chat-skip>${CHAT_SKIP}</button>`}</div>` : ""}`;
+  }
+  // The box under it: your own answer, or a change.
+  function chatSayHtml(id, asking, typed) {
+    const off = aiGenerating ? " disabled" : "";
+    return `<form id="${id}Form" class="cc-say"><div class="cr-ask"><input id="${id}Input" type="text" maxlength="600" autocomplete="off" aria-label="${asking ? "Your answer" : "Change something"}" placeholder="${asking ? "Or type your answer" : "Tell me what to change"}" value="${escapeHtml(typed || "")}"${off}><button type="submit" aria-label="Send"${off}>${svgIcon("arrow-up", "")}</button></div></form>`;
   }
 
   function renderCreateChat(typed) {
@@ -8056,12 +8003,8 @@
     const ask = !aiGenerating && chat.asks[chat.at];
     const who = CREATE_WHO.find((w) => w.id === createWho) || CREATE_WHO[0];
     els.buildHome.innerHTML = `${createHeadHtml(createWho === "personal" ? "New goal" : "New community", `<button type="button" class="cc-over" data-chat-over>Start over</button>`)}
-      <div class="cc-log" role="log">${chat.turns.map((t) => `<p class="message-bubble ${t.role === "user" ? "mine" : "theirs"}">${escapeHtml(t.text)}</p>`).join("")}
-        ${aiGenerating ? `<p class="message-bubble theirs cc-wait">${draft ? "One sec" : "Setting it up"}<i></i><i></i><i></i></p>` : ""}
-        ${ask ? `<p class="message-bubble theirs" id="chatAsk">${escapeHtml(ask.ask)}</p>` : ""}</div>
-      ${ask ? `<div class="pc-auds cc-options" role="group" aria-labelledby="chatAsk">${ask.options.map((o, i) => `<button type="button" class="pc-aud" data-chat-pick="${i}"${ask.many ? ` aria-pressed="${chat.picked.includes(i)}"` : ""}>${escapeHtml(o)}</button>`).join("")}
-        ${ask.many && chat.picked.length ? `<button type="button" class="pc-aud is-send" data-chat-send>Send</button>` : `<button type="button" class="pc-aud is-skip" data-chat-skip>${CHAT_SKIP}</button>`}</div>` : ""}
-      <form id="createForm" class="cc-say"><div class="cr-ask"><input id="createInput" type="text" maxlength="600" autocomplete="off" aria-label="${ask ? "Your answer" : "Change something"}" placeholder="${ask ? "Or type your answer" : "Tell me what to change"}" value="${escapeHtml(typed || "")}"${aiGenerating ? " disabled" : ""}><button type="submit" aria-label="Send"${aiGenerating ? " disabled" : ""}>${svgIcon("arrow-up", "")}</button></div></form>
+      ${chatLogHtml(chat, draft ? "One sec" : "Setting it up")}
+      ${chatSayHtml("create", !!ask, typed)}
       ${draft ? `<section class="cc-draft${aiGenerating ? " is-busy" : ""}" aria-label="What it looks like so far"><header><h3>${escapeHtml(draft.title || "Untitled")}</h3><span>${svgIcon(who.icon, "")}${who.label}</span></header>
         <ul class="cr-rules">${draft.rules.map((r) => { const rule = draftRule(r); return `<li class="cr-rule">${checkinTile(rule)}<span><strong>${escapeHtml(rule.label)}</strong><small>${escapeHtml(draftRuleSummary(rule))}</small></span></li>`; }).join("")}</ul>
         <button type="button" class="${ask ? "cr-blank" : "primary-button"}" data-chat-review${aiGenerating ? " disabled" : ""}>${ask ? "Skip the questions" : "Check it over"}</button></section>` : ""}`;
@@ -8090,9 +8033,10 @@
     chat.turns.push({ role: "user", text });
     chat.told = chat.told || text !== CHAT_SKIP;
     chat.picked = [];
+    if (chat.setup && !chat.about) aboutSetupTalk(chat, ask, text);
     if (ask && ++chat.at < chat.asks.length) { showCreateChat(); return; }
     chat.asks = [];
-    if (ask && !chat.told) {   // skipped every one, so there is nothing to change
+    if (ask && !chat.told && state.aiDraftSystem) {   // skipped every one, so there is nothing to change
       chat.turns.push({ role: "ai", text: "Then it’s ready as it is. Check it over, or tell me what to change." });
       showCreateChat();
       return;
@@ -8103,6 +8047,10 @@
 
   function showCreateChat() {
     saveState();
+    if (state.createChat?.setup) {
+      if (onboardingActive && onboardingStep === 4) showSetupTalk();
+      return;
+    }
     if (state.activeView !== "systems") return;
     renderSystems();
     if (!state.createChat?.open || state.buildMode !== "home") return;
@@ -8118,6 +8066,7 @@
     const chat = state.createChat;
     const before = state.aiDraftSystem;
     const sent = before ? draftToBuild(before) : null;
+    const asked = ++chatAskSeq;
     aiGenerating = true;
     showCreateChat();
     let res;
@@ -8125,24 +8074,26 @@
       res = await window.PointwellSignals.createChat({ who: createWho, rounds: chat.rounds, build: sent,
         turns: chat.turns.filter((t) => !t.failed).map(({ role, text }) => ({ role, text })) });
     } finally {
-      aiGenerating = false;
+      if (asked === chatAskSeq) aiGenerating = false;
     }
-    if (state.createChat !== chat) { showCreateChat(); return; }   // started over, or created it, meanwhile
+    if (asked !== chatAskSeq) return;   // started over, or created it, meanwhile
+    if (state.createChat !== chat) { showCreateChat(); return; }   // opened another one
     if (res.error) {
       const reason = res.error.message || "The AI can’t be reached right now.";
-      if (!before) { openStarterDraft(chat.turns[0].text, reason); return; }
+      if (!before) { openStarterDraft(chat.setup ? setupTalkText(chat) : chat.turns[0].text, reason); return; }
       chat.note = `${reason} Nothing was changed.`;
       chat.turns.push({ role: "ai", text: chat.note, failed: true });
     } else {
       const { say, questions, build } = res.data;
       delete chat.missed;
-      createWho = CREATE_WHO.some((w) => w.id === build.who) ? build.who : createWho;
+      if (!chat.setup) createWho = CREATE_WHO.some((w) => w.id === build.who) ? build.who : createWho;
       state.aiDraftSystem = buildToDraft(build, before, sent);
       chat.note = say || "Done.";
-      chat.turns.push({ role: "ai", text: chat.note });
       chat.asks = questions || [];
       chat.at = 0;
       if (chat.asks.length) chat.rounds += 1;
+      if (chat.setup) { chat.asks = chat.asks.slice(0, SETUP_ASKS); chat.rounds = CHAT_ROUNDS; }   // short: one more go, and it's made
+      chat.turns.push({ role: "ai", text: chat.note, quiet: chat.setup && !!chat.asks.length });   // about check-ins you can't see yet
     }
     showCreateChat();
   }
@@ -8152,6 +8103,11 @@
   function openStarterDraft(text, why) {
     const system = createMockAiDraftSystem({ ...blankDraftInputs(), goals: text }, blankAiAdjustments());
     state.aiDraftSystem = system;
+    if (state.createChat?.setup) {
+      Object.assign(state.createChat, { asks: [], missed: { why } });
+      showCreateChat();
+      return;
+    }
     state.createChat = { ...newCreateChat(false), missed: { text, why: why || "", was: draftFingerprint(system) } };
     if (state.activeView === "systems") openDraft(system);
     else saveState();   // walked away: kept as the unfinished draft
@@ -8166,6 +8122,7 @@
   }
   // Ask again: from the start, or, once you've changed the starter, from what you have now.
   function retryCreate() {
+    if (state.createChat.setup) { state.aiDraftSystem = null; Object.assign(state.createChat, { missed: null, made: false }); askCreateChat(); return; }
     const { missed } = state.createChat;
     const changed = missed.was !== draftFingerprint(state.aiDraftSystem);
     state.createChat = { ...newCreateChat(!changed), missed };
@@ -8347,11 +8304,11 @@
     const said = aiGenerating ? "Changing it…" : state.createChat?.note || "";
     const edit = draft.edit;
     const community = edit && edit.type === "community";
-    const face = edit && currentMediaWorld();
+    const face = edit && buildWorldTiles().find((t) => t.id === edit.id && t.type === (community ? "community" : "personal"));
     const flip = (key, label, note, on) => `<label class="pf-switch"><span><strong>${label}</strong><small>${note}</small></span><input type="checkbox" role="switch" data-draft-flip="${key}"${on ? " checked" : ""}></label>`;
     els.buildDraftEditor.innerHTML = `${createHeadHtml(edit ? (community ? "Community settings" : "Edit goal") : "Check it over")}
       ${edit ? "" : starterNoteHtml()}
-      ${face ? `<div class="cr-face">${worldFaceHtml(face)}<button type="button" data-draft-picture>${svgIcon("camera", "icon-sm")}${face.iconPath ? "Change picture" : "Add a picture"}</button></div>` : ""}
+      ${worldBgCanEdit(face) ? `<div class="cr-face">${worldFaceHtml(face)}<button type="button" data-draft-picture="${escapeHtml(worldTileKey(face))}">${svgIcon("camera", "icon-sm")}${worldPicture(face) ? "Change picture" : "Add a picture"}</button></div>` : ""}
       <label class="cr-field"><h3>Name</h3><input id="draftName" type="text" maxlength="60" value="${escapeHtml(draft.title || "")}" placeholder="Morning runs"></label>
       ${community ? `<label class="cr-field"><h3>What’s it about?</h3><textarea id="draftAbout" rows="2" maxlength="280" placeholder="Early risers who keep each other honest">${escapeHtml(draft.description || "")}</textarea></label>` : ""}
       <section><h3>Check-ins</h3>
@@ -8368,12 +8325,29 @@
     paintWorldFaces(els.buildDraftEditor);
   }
 
+  // A tap in the talk, on the Create page or in setup. Says whether it was one.
+  function onChatClick(q) {
+    const chat = state.createChat, ask = chat?.asks[chat.at];
+    let hit;
+    if (q("[data-draft-retry]")) retryCreate();
+    else if (q("[data-chat-skip]")) answerCreate(CHAT_SKIP);
+    else if (q("[data-chat-send]")) answerCreate(ask.options.filter((o, i) => chat.picked.includes(i)).join(", "));
+    else if ((hit = q("[data-chat-pick]"))) {
+      const i = Number(hit.dataset.chatPick);
+      if (!ask.many) { answerCreate(ask.options[i]); return true; }
+      chat.picked = chat.picked.includes(i) ? chat.picked.filter((n) => n !== i) : chat.picked.concat(i);
+      if (chat.setup) renderOnboarding(); else renderCreateHome();
+      document.querySelector(`${chat.setup ? "#onboardingBody" : "#buildHome"} [data-chat-pick="${i}"]`)?.focus();
+    } else return false;
+    return true;
+  }
+
   function onCreateClick(event) {
     const q = (selector) => event.target.closest(selector);
     const draft = state.aiDraftSystem;
     let hit;
-    if (q("[data-draft-retry]")) retryCreate();
-    else if (q("[data-draft-reload]")) window.location.reload();
+    if (onChatClick(q)) return;
+    if (q("[data-draft-reload]")) window.location.reload();
     else if (q("[data-create-back]")) {
       if (state.buildMode === "ai" && draft && draft.edit) leaveEdit();
       else if (state.buildMode === "ai") { state.buildMode = "home"; saveState(); renderSystems(); window.scrollTo(0, 0); }
@@ -8403,26 +8377,13 @@
       renderSystems();
       window.scrollTo(0, 0);
       els.buildHome.querySelector("#createInput").focus();
-    } else if (q("[data-chat-skip]")) {
-      answerCreate(CHAT_SKIP);
-    } else if ((hit = q("[data-chat-pick]"))) {
-      const chat = state.createChat;
-      const ask = chat.asks[chat.at];
-      const i = Number(hit.dataset.chatPick);
-      if (!ask.many) { answerCreate(ask.options[i]); return; }
-      chat.picked = chat.picked.includes(i) ? chat.picked.filter((n) => n !== i) : chat.picked.concat(i);
-      renderCreateHome();
-      els.buildHome.querySelector(`[data-chat-pick="${i}"]`).focus();
-    } else if (q("[data-chat-send]")) {
-      const chat = state.createChat;
-      answerCreate(chat.asks[chat.at].options.filter((o, i) => chat.picked.includes(i)).join(", "));
     } else if ((hit = q("[data-create-copy]"))) {
       copyPublicSystem(hit.dataset.createCopy, getBuildPublicSystems());
     } else if ((hit = q("[data-draft-open]"))) {
       draftOpenRule = Number(hit.dataset.draftOpen);
       renderDraftEditor();
     } else if (q("[data-draft-picture]")) {
-      els.worldIconInput.click();
+      openWorldBgPicker(q("[data-draft-picture]").dataset.draftPicture);
     } else if (q("[data-draft-add]")) {
       draft.rules.push(blankDraftRule());
       draftOpenRule = draft.rules.length - 1;
@@ -8664,6 +8625,8 @@
   }
 
   function clearDraft() {
+    chatAskSeq++;   // an answer still on its way is for this one
+    aiGenerating = false;
     state.aiDraftSystem = null;
     state.createChat = null;
     draftOpenRule = -1;
@@ -8709,44 +8672,6 @@
 
   function blankAiAdjustments() {
     return { strictnessDelta: 0, specificity: 0, extraRules: 0, removePenalties: false, focus: "" };
-  }
-
-  // Calls the real AI Edge Function; on any failure shows a clean message and falls
-  // back to the local template so the feature still produces an editable draft.
-  async function aiGenerateDraft(inputs, adjustments, kind) {
-    if (signalsReady() && window.PointwellSignals && typeof window.PointwellSignals.generateRules === "function") {
-      const res = await window.PointwellSignals.generateRules({
-        goals: inputs.goals,
-        rewards: inputs.rewards,
-        penalties: inputs.penalties,
-        categories: inputs.categories,
-        strictness: inputs.strictness,
-        targets: inputs.targets,
-        adjust: aiAdjustInstruction(adjustments),
-        kind: kind || "personal"
-      });
-      if (!res.error && res.system) {
-        return buildAiDraftFromAiSystem(res.system, inputs, adjustments);
-      }
-      const reason = res.error && res.error.message ? res.error.message : "AI is unavailable right now.";
-      showToast(reason + " Using a starter template you can edit.");
-    }
-    return createMockAiDraftSystem(inputs, adjustments);
-  }
-
-  // Translate the review-screen improvement chips (adjustments) into a plain-English
-  // instruction the AI can act on when regenerating.
-  function aiAdjustInstruction(adj) {
-    if (!adj) return "";
-    const parts = [];
-    if (numberOrDefault(adj.strictnessDelta, 0) > 0) parts.push("make the rules stricter with higher targets");
-    if (numberOrDefault(adj.strictnessDelta, 0) < 0) parts.push("make the rules easier with lower targets");
-    if (numberOrDefault(adj.specificity, 0) > 0) parts.push("make the rules more specific and detailed");
-    if (numberOrDefault(adj.extraRules, 0) > 0) parts.push("add a few more rules");
-    if (adj.removePenalties) parts.push("remove all penalty rules");
-    if (adj.focus === "consistency") parts.push("favor simple yes/no consistency habits");
-    else if (adj.focus) parts.push("focus on " + adj.focus);
-    return parts.join("; ");
   }
 
   // Domain library: each domain detects from the user's words and supplies
@@ -9227,40 +9152,6 @@
       points: Math.abs(points) || 1,
       inputMethod: spec.inputMethod
     }, ctx);
-  }
-
-  // Build a draft system from the Edge Function's response — SAME shape/normalization
-  // as createMockAiDraftSystem, so the review/edit/save flow is unchanged.
-  function buildAiDraftFromAiSystem(aiSystem, inputs, adjustments) {
-    aiSystem = aiSystem || {};
-    const adj = adjustments || blankAiAdjustments();
-    const category = (String(aiSystem.category || inputs.categories || "").trim()) ||
-      (inferCategory(inputs.categories || inputs.goals || inputs.rewards) || "Personal habits");
-    // Neutral scaling — the AI already accounted for strictness, so don't re-scale here.
-    const ctx = { strict: { pointScale: 1, targetScale: 1 }, targets: inputs.targets, category, focus: adj.focus };
-    const specs = Array.isArray(aiSystem.rules) ? aiSystem.rules.slice(0, 16) : [];
-    const usedLabels = new Set();
-    const rules = [];
-    specs.forEach((spec) => {
-      const rule = aiRuleFromAiSpec(spec, ctx);
-      const key = String(rule.label || "").toLowerCase();
-      if (!key || usedLabels.has(key)) return;
-      usedLabels.add(key);
-      rules.push(rule);
-    });
-    return normalizeSystem({
-      id: makeId("draft"),
-      ownerId: "me",
-      ownerName: state.profile.name,
-      title: (String(aiSystem.title || "").trim()) || aiSystemName(null, inputs),
-      category,
-      visibility: "private",
-      description: (String(aiSystem.description || "").trim()) || inputs.goals || inputs.rewards || "Made from what you typed.",
-      rules,
-      calculatedTotals: [],
-      aiDomain: "ai",
-      aiExplanation: (String(aiSystem.explanation || "").trim()) || "Made from what you typed. Change anything before saving."
-    });
   }
 
   function targetFromText(text, pattern, fallback) {
@@ -10985,10 +10876,10 @@
   function currentDetailWorld() {
     if (state.worldDetailType === "personal") {
       const sys = (state.systems || []).find((s) => s.id === state.detailSystemId);
-      if (sys) return { type: "personal", id: sys.id, name: sys.title || "System", system: sys, ownerIsMe: true, coverPath: sys.coverUrl || "", iconPath: sys.iconUrl || "" };
+      if (sys) return { type: "personal", id: sys.id, name: sys.title || "System", system: sys, ownerIsMe: true, ...pictureOf(sys) };
     }
     const c = getSelectedCommunity();
-    if (c) return { type: "community", id: c.id, name: c.name || "Community", community: c, ownerIsMe: isCommunityAdmin(c), coverPath: c.coverUrl || c.cover_url || "", iconPath: c.iconUrl || c.icon_url || "" };
+    if (c) return { type: "community", id: c.id, name: c.name || "Community", community: c, ownerIsMe: isCommunityAdmin(c), ...pictureOf(c) };
     return null;
   }
 
@@ -10996,15 +10887,16 @@
     try { return coachContextStreak({ type: "personal", id: system.id, system: system }); } catch (e) { return 0; }
   }
 
-  // Shared chrome: banner gradient/cover, icon, name, subtitle, action visibility, owner photo
-  // controls, stat chips. Cover/icon images are painted async (signed URLs) by paintWorldMedia.
+  // Shared chrome: its picture (or its planet) with the name under it, action visibility, the
+  // owner's picture button, stat chips. The picture is painted async (a signed URL) by paintWorldMedia.
   function renderWorldChrome(world) {
     const personal = world.type === "personal";
     if (els.communityDetailView) els.communityDetailView.classList.toggle("is-personal-world", personal);
     if (els.worldBanner) els.worldBanner.classList.toggle("is-personal", personal);
-    [els.worldIcon, els.worldBanner].forEach((el) => { if (el) el.dataset.color = worldFaceColor(world.id); });
+    const bg = worldTileBgFor(world), picture = worldPicture(world);
+    els.worldBanner.dataset.color = worldFaceColor(world.id);
+    els.worldBanner.style.background = bg?.kind === "preset" ? worldBgPreset(bg.preset).css : "";
     if (els.worldName) els.worldName.textContent = world.name;
-    if (els.worldIconFallback) els.worldIconFallback.innerHTML = worldFaceMark(world.name);
     if (els.worldSubtitle) {
       if (personal) {
         els.worldSubtitle.textContent = "Personal goal";
@@ -11017,12 +10909,9 @@
     if (els.communitySettingsButton) els.communitySettingsButton.hidden = personal || !world.ownerIsMe;
     if (els.communityAboutButton) els.communityAboutButton.hidden = personal;
     if (els.worldEditButton) els.worldEditButton.hidden = !personal;
-    // Owner-only inline shortcuts (full controls live in Edit/Settings): the ✎ Cover hint pill +
-    // the icon camera badge, plus the whole banner is tappable. Non-owners see only the gradient.
-    const owner = world.ownerIsMe;
-    if (els.worldBanner) els.worldBanner.classList.toggle("is-owner", owner);
-    if (els.worldCoverEdit) els.worldCoverEdit.hidden = !owner;
-    if (els.worldIconEdit) els.worldIconEdit.hidden = !owner;
+    els.worldCoverEdit.hidden = !worldBgCanEdit(world);
+    els.worldCoverEdit.setAttribute("aria-label", picture ? "Change picture" : "Add a picture");
+    els.worldCoverEdit.querySelector("span").hidden = !!bg;
     renderWorldChips(world);
     renderWorldCheckins(world);
     paintWorldMedia(world);
@@ -11290,7 +11179,7 @@
     const uid = String(m.userId || "");
     const asked = friendAsked.has(uid);
     const action = isMe || !uid ? "" : friendsDetailed.some((f) => String(f.user_id) === uid)
-      ? `<button type="button" class="fr-icon" data-fr-message="${escapeHtml(uid)}" aria-label="Message ${escapeHtml(name)}">${svgIcon("message", "")}</button>`
+      ? messageButton(uid, name)
       : `<button type="button" class="fr-signal" data-friend-add="${escapeHtml(uid)}" data-friend-name="${escapeHtml(name)}"${asked ? " disabled" : ""} aria-label="${asked ? "Requested" : "Add"} ${escapeHtml(name)}">${asked ? "Requested" : "Add"}</button>`;
     const inner = `${renderAvatar({ name: m.name, color: m.color, avatarUrl: m.avatarUrl, className: "member-avatar wd-av" })}
           <span class="fr-who"><strong>${escapeHtml(name)}</strong><small${isIn ? ' class="fr-status"' : ""}>${isOwner ? "Owner · " : ""}${isIn ? "In today" : "Not yet today"}</small></span>`;
@@ -11424,6 +11313,8 @@
     const q = (sel) => event.target.closest(sel);
     const cheer = q("[data-worlds-cheer]");
     if (cheer) { cheerWorldsPerson(cheer.dataset.worldsCheer); return; }
+    const message = q("[data-fr-message]");
+    if (message) { messagePerson(message.dataset); return; }
     const member = q("[data-community-member-id]");
     if (member) { openMemberProfile(getSelectedCommunity(), member.dataset.communityMemberId); return; }
     const by = q("[data-compare]");
@@ -11500,7 +11391,7 @@
           <span class="wd-who"><strong>${escapeHtml(name)}</strong><small${done ? ' class="is-in"' : ""}>${done ? `${done} of ${rules.length} today` : "Not yet today"}${m.device ? ` · ${escapeHtml(m.device)}` : ""}</small></span>
           <span class="wd-val"><strong>${escapeHtml(value)}</strong><small>${escapeHtml(unit)}</small></span>
         </button>
-        ${person ? personSignalButton(person) : ""}
+        <span class="wd-acts">${person ? personSignalButton(person) + messageButton(person.userId, name) : ""}</span>
       </div>`;
   }
 
@@ -11795,6 +11686,7 @@
     const active = communityActivityToday().get(community.id) || new Set();
     const faces = (community.members || []).filter((m) => active.has(m.id));
     els.worldChips.innerHTML = `
+      ${communityNewsHtml(community)}
       ${total < 2 ? "" : `<button type="button" class="wd-pulse" data-hub-tab="feed" aria-label="${active.size} of ${total} checked in today. See Activity">
         ${faces.length ? `<span class="td-stack" aria-hidden="true">${faces.slice(0, 5).map((m) => renderAvatar({ className: "td-face", name: m.name, avatarUrl: m.avatarUrl, color: m.color || avatarColor(m.name) })).join("")}</span>` : ""}
         <span>${active.size ? `<strong>${active.size} of ${total}</strong> in today` : "Nobody’s in yet today. Go first."}</span>${svgIcon("chevron-right", "icon-sm")}
@@ -12418,16 +12310,14 @@
     root.addEventListener("submit", onFeedSubmit);
   }
 
-  // ── World cover/icon: paint signed URLs (private bucket) or fall back to the gradient ──
+  // ── A place's picture: paint signed URLs (private bucket) or fall back to its planet ──
   // Separate paint sequences per surface (detail banner / home tiles) so a
   // render() that repaints several of them in one pass can't clobber the others' in-flight
   // signed-URL resolves. Each call passes an isStale() closure bound to its own counter.
   let worldMediaPaintSeq = 0;
   function paintWorldMedia(world) {
     const seq = ++worldMediaPaintSeq; // drop stale paints when the user navigates between worlds
-    const stale = () => seq !== worldMediaPaintSeq;
-    paintWorldMediaSlot(world.coverPath, els.worldBanner, els.worldBannerImg, stale);
-    paintWorldMediaSlot(world.iconPath, els.worldIcon, els.worldIconImg, stale);
+    paintWorldMediaSlot(worldPicture(world), els.worldBanner, els.worldBannerImg, () => seq !== worldMediaPaintSeq);
   }
   function paintWorldMediaSlot(path, container, img, isStale) {
     if (!container || !img) return;
@@ -12448,55 +12338,11 @@
     }).catch(() => { if (!isStale()) { img.hidden = true; container.classList.remove("has-photo"); } });
   }
 
-  // The world whose cover/icon is being edited RIGHT NOW: the open system editor (personal) or
-  // the community settings form, else the detail page. Owner-resolved either way, so the same
-  // chooseWorldMedia/uploadWorldMedia path serves the relocated Edit/Settings controls.
-  function currentMediaWorld() {
-    const edit = state.activeView === "systems" && !els.buildDraftEditor.hidden && state.aiDraftSystem?.edit;
-    if (edit) return buildWorldTiles().find((t) => t.id === edit.id && t.type === (edit.type === "goal" ? "personal" : "community")) || null;
-    if (state.activeView === "systems" && state.selectedSystemId) {
-      const sys = (state.systems || []).find((s) => s.id === state.selectedSystemId);
-      if (sys) return { type: "personal", id: sys.id, name: sys.title || "System", system: sys, ownerIsMe: true, coverPath: sys.coverUrl || "", iconPath: sys.iconUrl || "" };
-    }
-    return currentDetailWorld();
-  }
-
-  // ── Owner cover/icon upload (reuses the image picker; uploads to world-media; saves path) ──
-  async function chooseWorldMedia(file, kind) {
-    const world = currentMediaWorld();
-    if (!world || !world.ownerIsMe || !file) return;
-    if (!/^image\//i.test(file.type || "")) { showToast("That's not an image — choose a photo"); return; }
-    if (file.size > ENTRY_PHOTO_MAX_BYTES) { showToast("Photo is too big (max 5 MB) — pick a smaller one"); return; }
-    const uid = state.account && state.account.userId;
-    if (!signalsReady() || !uid || !window.PointwellSignals || typeof window.PointwellSignals.uploadWorldMedia !== "function") { showToast("Sign in to set a photo"); return; }
-    showToast(kind === "cover" ? "Uploading cover…" : "Uploading picture…");
-    const up = await Promise.resolve(window.PointwellSignals.uploadWorldMedia(file, uid, world.id)).catch(() => ({ error: { message: "upload failed" } }));
-    if (!up || up.error || !up.path) { showToast((up && up.error && up.error.message) || "Couldn't upload the photo"); return; }
-    const col = kind === "cover" ? "cover_url" : "icon_url";
-    if (world.type === "community") {
-      // RLS lets only the owner write this; reflected locally regardless of network result.
-      if (window.PointwellSignals && typeof window.PointwellSignals.updateCommunityMedia === "function") {
-        const res = await Promise.resolve(window.PointwellSignals.updateCommunityMedia(world.id, { [col]: up.path })).catch(() => ({ error: { message: "save failed" } }));
-        if (res && res.error) { showToast(communityDbError(res.error, "Couldn't save the photo")); return; }
-      }
-      const c = (state.communities || []).find((x) => x.id === world.id);
-      if (c) { if (kind === "cover") c.coverUrl = up.path; else c.iconUrl = up.path; }
-    } else {
-      const sys = (state.systems || []).find((s) => s.id === world.id);
-      if (sys) { if (kind === "cover") sys.coverUrl = up.path; else sys.iconUrl = up.path; }
-    }
-    saveState();
-    showToast(kind === "cover" ? "Cover updated" : "Picture updated");
-    // Re-render whichever surface is showing so the new image paints (editor thumb, or detail).
-    if (state.activeView === "systems") renderSystems();
-    else renderCommunityDetail();
-  }
-
-  /* ── Background picker ────────────────────────────────────────────────────────────────────
-     One sheet for "what shows behind this world's tile": a live preview built from the SAME
+  /* ── Picture picker ───────────────────────────────────────────────────────────────────────
+     One sheet for a place's picture, on its page and its tile: a live preview built from the SAME
      worldTileBgHtml the real tile uses (so what you see is literally what renders), a photo
-     picker that goes through the existing cover upload (resize → world-media → path), five
-     presets, and a strength slider. Save writes; Remove goes back to the plain tile. */
+     picker that uploads it (resize → world-media → path), five presets, and a strength slider for
+     the tile. Save writes; Remove goes back to its planet. */
   let worldBgDraft = null;   // { key, type, id, name, coverPath, kind, preset, opacity }
 
   function worldBgTargetFromKey(key) {
@@ -12508,7 +12354,7 @@
     if (!t) return;
     // The database only lets a community's OWNER write its row, so don't offer the editor to
     // anyone else — and never to a signed-out viewer.
-    if (!worldBgCanEdit(t)) { showToast("Only the community's owner can change its background"); return; }
+    if (!worldBgCanEdit(t)) { showToast("Only the community’s owner can change its picture"); return; }
     const cur = worldTileBgFor(t);
     worldBgDraft = {
       key: key, type: t.type, id: t.id, name: t.name, coverPath: t.coverPath || "",
@@ -12533,7 +12379,7 @@
     const back = document.querySelector("[data-world-bg-overlay]");
     if (back && back.parentNode) back.parentNode.removeChild(back);
     document.removeEventListener("keydown", onWorldBgKey);
-    document.querySelector("[data-cz] [data-cz-do=background]")?.focus({ preventScroll: true });   // back to the sheet it came from
+    (document.querySelector("[data-cz] [data-cz-do=background]") || document.querySelector(".view.is-visible :is([data-draft-picture], #worldCoverEdit)"))?.focus({ preventScroll: true });   // back to where it came from
   }
   function onWorldBgKey(e) { if (e.key === "Escape") closeWorldBgPicker(); }
 
@@ -12546,31 +12392,28 @@
     const swatches = WORLD_BG_PRESETS.map((p) => `<button type="button" class="wbg-swatch${d.kind === "preset" && d.preset === p.id ? " is-on" : ""}"
         style="background:${p.css}" data-world-bg-preset="${escapeHtml(p.id)}" aria-pressed="${d.kind === "preset" && d.preset === p.id ? "true" : "false"}" aria-label="${escapeHtml(p.label)} background"><span>${escapeHtml(p.label)}</span></button>`).join("");
     const body = `
-      <div class="wbg-preview-wrap">
-        <p class="wbg-cap">Preview</p>
-        <div class="world-tile cm-tile wbg-preview${bg ? " has-bg" : ""}" data-color="${worldFaceColor(d.id)}">
-          ${worldTileBgHtml(bg)}
-          <span class="cm-top">${worldFaceHtml(worldBgTargetFromKey(d.key))}</span>
-          <span class="cm-name"><strong>${escapeHtml(d.name)}</strong></span>
-        </div>
+      <div class="wts-head"><h3 class="wts-title" id="wbgTitle">Picture</h3></div>
+      <div class="world-tile cm-tile wbg-preview${bg ? " has-bg" : ""}" data-color="${worldFaceColor(d.id)}">
+        ${worldTileBgHtml(bg)}
+        <span class="cm-top">${worldPicture(preview) ? "" : worldFaceHtml({ id: d.id, name: d.name })}</span>
+        <span class="cm-name"><strong>${escapeHtml(d.name)}</strong></span>
       </div>
-      <p class="wbg-cap">Photo</p>
+      <p class="wbg-note">It’s on the tile and at the top of the page${d.type === "community" ? ", for everyone in it" : ""}.</p>
       <div class="wbg-photo-row">
-        <button type="button" class="primary-button wbg-choose" data-world-bg-photo>${svgIcon("image", "icon-sm")}Choose photo</button>
-        <button type="button" class="ghost-button wbg-camera" data-world-bg-camera aria-label="Take a photo">${svgIcon("camera", "icon-sm")}</button>
+        <button type="button" data-world-bg-photo>${svgIcon("image", "icon-sm")}Choose a photo</button>
+        <button type="button" data-world-bg-camera>${svgIcon("camera", "icon-sm")}Take one</button>
       </div>
       <input type="file" accept="image/*" hidden data-world-bg-file>
       <input type="file" accept="image/*" capture="environment" hidden data-world-bg-cam-file>
-      <p class="wbg-cap">Or a preset</p>
+      <h4 class="wbg-cap">Or a color</h4>
       <div class="wbg-swatches">${swatches}</div>
       <div class="wbg-strength">
-        <label for="worldBgStrength">How strong <span class="wbg-pct">${pct}%</span></label>
+        <label for="worldBgStrength">How strong on its tile <span class="wbg-pct">${pct}%</span></label>
         <input id="worldBgStrength" type="range" min="10" max="100" step="5" value="${pct}" data-world-bg-opacity>
-        <div class="wbg-strength-ends"><span>Subtle</span><span>Bold</span></div>
       </div>
       <div class="wbg-actions">
-        <button type="button" class="ghost-button wbg-remove" data-world-bg-remove>Remove</button>
-        <button type="button" class="primary-button" data-world-bg-save>Save background</button>
+        ${worldTileBgFor(worldBgTargetFromKey(d.key)) ? `<button type="button" class="wbg-remove" data-world-bg-remove>Remove</button>` : ""}
+        <button type="button" class="primary-button" data-world-bg-save>Save</button>
       </div>`;
 
     let back = document.querySelector("[data-world-bg-overlay]");
@@ -12579,12 +12422,12 @@
       back.className = "post-overlay-backdrop";
       back.setAttribute("data-world-bg-overlay", "");
       back.innerHTML = `
-        <div class="post-overlay-sheet world-bg-sheet" role="dialog" aria-modal="true" aria-label="Tile background">
+        <div class="post-overlay-sheet wt-sheet world-bg-sheet" role="dialog" aria-modal="true" aria-labelledby="wbgTitle">
           <div class="post-overlay-bar">
             <span class="post-overlay-grab" aria-hidden="true"></span>
             <button type="button" class="post-overlay-close" data-world-bg-close aria-label="Close">✕</button>
           </div>
-          <div class="post-overlay-scroll world-bg-body"></div>
+          <div class="post-overlay-scroll wt-sheet-body world-bg-body"></div>
         </div>`;
       document.body.appendChild(back);
       back.addEventListener("click", (e) => { if (e.target === back) closeWorldBgPicker(); });
@@ -12663,7 +12506,7 @@
     const newCover = clean.kind === "photo" ? d.coverPath : "";
     if (d.type === "community") {
       const c = (state.communities || []).find((x) => x.id === d.id);
-      if (!c || (c.ownerId || "me") !== "me") { showToast("Only the community's owner can change its background"); return; }
+      if (!c || (c.ownerId || "me") !== "me") { showToast("Only the community’s owner can change its picture"); return; }
       if (signalsReady() && isServerBackedCommunity(c) && window.PointwellSignals) {
         if (newCover && newCover !== (c.coverUrl || "") && typeof window.PointwellSignals.updateCommunityMedia === "function") {
           const res = await Promise.resolve(window.PointwellSignals.updateCommunityMedia(d.id, { cover_url: newCover })).catch(() => ({ error: { message: "save failed" } }));
@@ -12673,7 +12516,7 @@
           const res = await Promise.resolve(window.PointwellSignals.saveCommunityTileBg(d.id, clean)).catch(() => ({ error: { message: "save failed" }, saved: false }));
           // A missing column (migration not run yet) is not a failure — fall through to local
           // state so the background still works on this device, exactly like world_layout does.
-          if (res && res.error && !isMissingColumnError(res.error)) { showToast(communityDbError(res.error, "Couldn't save the background")); return; }
+          if (res && res.error && !isMissingColumnError(res.error)) { showToast(communityDbError(res.error, "Couldn’t save the picture")); return; }
         }
       }
       if (newCover) c.coverUrl = newCover;
@@ -12685,9 +12528,9 @@
       sys.tileBg = clean;
     }
     saveState();
+    render();
     closeWorldBgPicker();
-    renderWorldGrid();
-    showToast(clean.kind === "none" ? "Background removed" : "Background updated");
+    showToast(clean.kind === "none" ? "Picture removed" : "Picture updated");
   }
   // Postgres 42703 = undefined_column: the world-tile-bg migration hasn't been run yet.
   function isMissingColumnError(err) {
@@ -12697,18 +12540,7 @@
   }
 
   function bindWorldDetail() {
-    const pick = (input) => { if (input) input.click(); };
-    // Detail-page inline shortcuts: tap the cover banner → cover picker (ignore the Back pill);
-    // tap the icon camera badge → icon picker. The ✎ Cover hint pill sits inside the banner, so
-    // its click bubbles here too. Full cover/icon controls live in Edit/Settings.
-    if (els.worldBanner) els.worldBanner.addEventListener("click", (e) => {
-      if (e.target.closest("#backToCommunitiesButton")) return;
-      const w = currentDetailWorld();
-      if (w && w.ownerIsMe) pick(els.worldCoverInput);
-    });
-    if (els.worldIconEdit) els.worldIconEdit.addEventListener("click", () => pick(els.worldIconInput));
-    if (els.worldCoverInput) els.worldCoverInput.addEventListener("change", () => { const f = els.worldCoverInput.files && els.worldCoverInput.files[0]; els.worldCoverInput.value = ""; if (f) chooseWorldMedia(f, "cover"); });
-    if (els.worldIconInput) els.worldIconInput.addEventListener("change", () => { const f = els.worldIconInput.files && els.worldIconInput.files[0]; els.worldIconInput.value = ""; if (f) chooseWorldMedia(f, "icon"); });
+    els.worldCoverEdit.addEventListener("click", () => openWorldBgPicker(worldTileKey(currentDetailWorld())));
     bindTrends(els.communityAnalytics);
     if (els.worldEditButton) els.worldEditButton.addEventListener("click", () => openGoalEditor(state.detailSystemId));
   }
@@ -12913,13 +12745,13 @@
   }
 
   // Settings "Cover photo" picker: tap → the SAME library image picker; on pick, upload via the
-  // existing cover path (uploadProfileImage → cover_url) immediately. Wired once with the avatar controls.
+  // existing cover path (uploadProfileCover → cover_url) immediately. Wired once with the avatar controls.
   function bindProfileCoverControl() {
     if (!els.profileCoverThumb || !els.profileCoverLibraryInput) return;
     els.profileCoverThumb.addEventListener("click", () => { els.profileCoverLibraryInput.value = ""; els.profileCoverLibraryInput.click(); });
     els.profileCoverLibraryInput.addEventListener("change", () => {
       const file = els.profileCoverLibraryInput.files && els.profileCoverLibraryInput.files[0];
-      if (file) uploadProfileImage(file, "cover");
+      if (file) uploadProfileCover(file);
       els.profileCoverLibraryInput.value = ""; // allow re-picking the same file
     });
   }
@@ -13183,10 +13015,10 @@
     // Challenge sits beside Follow/Message when we share a community (challenges are community-scoped).
     const sharesCommunity = state.profileUserId && (state.communities || []).some((c) => (c.members || []).some((m) => String(m.userId) === String(state.profileUserId)));
     const challengeBtn = sharesCommunity ? challengeButtonHtml(state.profileUserId, state.profileCommunityContextId) : "";
-    const actionRow = isOwnProfile
-      ? `<div class="profile-hero-actions-row"><button class="pf-edit" type="button" data-profile-settings>Edit profile</button><button class="pf-edit is-icon" type="button" data-profile-settings="all" aria-label="Settings">${svgIcon("sliders", "")}</button></div>`
-      : canView
+    const actionRow = canView && !isOwnProfile
       ? `<div class="profile-hero-actions-row">${profileFriendButton(o)}${profileFollowButton(o)}${profileMessageButton(name)}${challengeBtn}</div>` : "";
+    // Your own: Edit profile (pictures too) and Settings, beside your picture.
+    const ownActs = !isOwnProfile ? "" : `<div class="pf-acts"><button class="pf-edit" type="button" data-profile-settings>Edit profile</button><button class="pf-edit is-icon" type="button" data-profile-settings="all" aria-label="Settings">${svgIcon("gear", "")}</button></div>`;
     // Cover banner + avatar are OWN-profile fields (state.profile) so they reflect a just-uploaded
     // image immediately; others' covers aren't exposed by the gated overview read → default gradient.
     const coverUrl = isOwnProfile ? (state.profile.coverUrl || "") : "";
@@ -13194,14 +13026,6 @@
     // Neutralize the CSS url('…') context (defense-in-depth): percent-encode any quote/paren/
     // backslash/whitespace so a value can't break out of url(); then escapeHtml the attribute.
     const bannerStyle = coverUrl ? ` style="background-image:url('${escapeHtml(cssUrlSafe(coverUrl))}')"` : "";
-    // The whole banner is also a cover tap target for the owner (not just the chips). Back/gear
-    // are checked first in onProfilePageClick, so tapping them never falls through to the cover.
-    const bannerOwnerAttr = isOwnProfile ? ` data-profile-cover-edit` : "";
-    const coverEditHtml = isOwnProfile
-      ? `<button class="profile-banner-edit" type="button" data-profile-cover-edit aria-label="${coverUrl ? "Change" : "Add"} cover photo">${svgIcon("camera", "icon-sm")}</button>`
-      : "";
-    const avatarCamHtml = isOwnProfile
-      ? `<button class="profile-avatar-cam" type="button" data-profile-avatar-edit aria-label="Change profile photo">${svgIcon("camera", "icon-xs")}</button>` : "";
     // Progress lives on the picture: a ring for today's check-ins across every world you share
     // (your own = all your worlds), plus one quiet line. Follows and photos stay the page.
     const heroRing = (() => {
@@ -13214,16 +13038,14 @@
     })();
     let html = `
       <section class="profile-hero profile-hero-card">
-        <div class="profile-banner${coverUrl ? " has-cover" : ""}"${bannerStyle}${bannerOwnerAttr}>
+        <div class="profile-banner${coverUrl ? " has-cover" : ""}"${bannerStyle}>
           ${isOwnProfile ? "" : `<button class="profile-banner-btn profile-banner-back" type="button" data-profile-back>${svgIcon("chevron-left", "icon-sm")}Back</button>`}
-          ${coverEditHtml}
         </div>
         <div class="profile-hero-body">
-          <div class="profile-hero-avwrap${heroRing ? " has-ring" : ""}">
+          <div class="pf-top"><div class="profile-hero-avwrap${heroRing ? " has-ring" : ""}">
             ${heroRing ? `<svg class="pf-hero-ring${heroRing.active ? "" : " is-dim"}" viewBox="0 0 44 44" aria-hidden="true"><circle class="wpr-track" cx="22" cy="22" r="20"></circle><circle class="wpr-arc" cx="22" cy="22" r="20" pathLength="100" style="stroke-dashoffset:${100 - heroRing.pct}"></circle></svg>` : ""}
             ${renderAvatar({ className: "large-avatar profile-hero-avatar", name: o.display_name || "Member", avatarUrl: avatarUrl })}
-            ${avatarCamHtml}
-          </div>
+          </div>${ownActs}</div>
           <div class="profile-hero-id">
             <strong class="profile-hero-name">${name}</strong>
             <span class="profile-hero-handle">${handle}</span>
@@ -13237,7 +13059,6 @@
             <div class="profile-stat profile-stat-accent profile-stat-static"><p class="profile-stat-num">${escapeHtml(formatFollowCount(commCount))}</p><p class="profile-stat-cap">Communities</p></div>
           </div>
         </div>
-        ${isOwnProfile ? `<input type="file" accept="image/*" data-profile-img-input hidden>` : ""}
       </section>`;
 
     if (canView && !isOwnProfile) html += renderProfileTogether();
@@ -13505,27 +13326,9 @@
       </article>`;
   }
 
-  // Owner taps the banner / "Add cover photo" / the avatar 📷 badge → open the library
-  // picker (the hidden file input rendered in the hero), remembering which field to write.
-  function triggerProfileImgPick(target) {
-    if (profileImgUploading) return;
-    profileImgUploadTarget = target === "cover" ? "cover" : "avatar";
-    const input = els.profilePageBody && els.profilePageBody.querySelector("[data-profile-img-input]");
-    if (input) { input.value = ""; input.click(); }
-  }
-
-  function onProfilePageChange(event) {
-    const input = event.target.closest && event.target.closest("[data-profile-img-input]");
-    if (!input) return;
-    const file = input.files && input.files[0];
-    if (file) uploadProfileImage(file, profileImgUploadTarget);
-    input.value = ""; // allow re-picking the same file
-  }
-
   // Upload via the EXISTING avatar path (avatars bucket, owner <uid>/ folder), then save the
-  // public URL to cover_url/avatar_url and reflect it in state.profile so it persists + re-renders.
-  async function uploadProfileImage(file, target) {
-    if (!file) return;
+  // public URL to cover_url and reflect it in state.profile so it persists + re-renders.
+  async function uploadProfileCover(file) {
     if (!/^image\//i.test(file.type || "")) { showToast("That's not an image — choose a photo"); return; }
     if (file.size > ENTRY_PHOTO_MAX_BYTES) { showToast("Photo is too big (max 5 MB) — pick a smaller one"); return; }
     const uid = state.account && state.account.userId;
@@ -13533,24 +13336,20 @@
       showToast("Sign in to set a photo");
       return;
     }
-    const isCover = target === "cover";
-    profileImgUploading = true;
-    showToast(isCover ? "Uploading cover…" : "Uploading photo…");
+    showToast("Uploading cover…");
     const up = await Promise.resolve(window.PointwellSignals.uploadAvatar(file, uid)).catch(() => ({ error: { message: "upload failed" } }));
-    profileImgUploading = false;
     if (up.error || !up.url) {
       showToast(up.error && up.error.message ? up.error.message : "Couldn't upload — try again");
       return;
     }
-    if (isCover) state.profile.coverUrl = up.url; else state.profile.avatarUrl = up.url;
-    const patch = isCover ? { cover_url: up.url } : { avatar_url: up.url };
-    Promise.resolve(window.PointwellSignals.updateProfile(uid, patch)).then((r) => {
+    state.profile.coverUrl = up.url;
+    Promise.resolve(window.PointwellSignals.updateProfile(uid, { cover_url: up.url })).then((r) => {
       if (r && r.error) showToast("Saved here, but couldn't sync to the server");
     }).catch(() => {});
     saveState();
     renderProfilePage();
-    if (isCover) refreshProfileCover(); // keep the Settings thumbnail in sync (cover uploads immediately)
-    showToast(isCover ? "Cover photo updated" : "Profile photo updated");
+    refreshProfileCover();
+    showToast("Cover photo updated");
   }
 
   function bindProfilePage() {
@@ -13558,7 +13357,6 @@
     if (!root || root.dataset.profileBound === "1") return;
     root.dataset.profileBound = "1";
     root.addEventListener("click", onProfilePageClick);
-    root.addEventListener("change", onProfilePageChange);
     root.addEventListener("keydown", (event) => {
       if (event.key !== "Enter" && event.key !== " ") return;
       if (!event.target.closest) return;
@@ -13589,8 +13387,6 @@
     }
     const mine = find("[data-profile-world]"); if (mine) { const t = worldTileFromKey(mine.dataset.profileWorld); state.communityHubTab = "leaderboard"; if (t.type === "community") openWorldCommunity(t.id); else openWorldPersonal(t.id); return; }
     const add = find("[data-profile-add]"); if (add) { openAddWorld("personal"); return; }
-    const coverEdit = find("[data-profile-cover-edit]"); if (coverEdit) { triggerProfileImgPick("cover"); return; }
-    const avatarEdit = find("[data-profile-avatar-edit]"); if (avatarEdit) { triggerProfileImgPick("avatar"); return; }
     const stat = find("[data-profile-stat]"); if (stat) { openProfileList(stat.dataset.profileStat); return; }
     const listOpen = find("[data-profile-list-open]"); if (listOpen) { openUserProfile(listOpen.dataset.profileListOpen); return; }
     const listFollow = find("[data-profile-list-follow]"); if (listFollow) { profileListFollow(listFollow.dataset.profileListFollow, true); return; }
@@ -13893,6 +13689,7 @@
     if (!state.account) return;                     // signed out → no background sync or nudges over the auth screen
     if (typeof document !== "undefined" && document.hidden) return;
     try { maybeRefreshChallenges(); } catch (e) { /* best-effort */ } // surface a freshly-received challenge on focus
+    if (state.activeView === "community-detail" && state.worldDetailType !== "personal") freshCommunities();
     refreshTimers();                                // yours may have stopped on another device; a friend may have started
     // Re-check the streak-at-risk nudge on every focus (its own once/day + later-in-the-day guards
     // keep it quiet) so re-opening the app in the evening surfaces it even without a re-login.
@@ -19794,8 +19591,14 @@
   // Tab switches reuse in-flight refreshes. Explicit refreshes after a write
   // supersede an earlier read, which must not overwrite the newer scores.
   let communityRefreshPending = null;
+  let communitiesReadAt = 0;
+  // Opening a community, or coming back to one, gets what the others did since. Once a minute at most.
+  function freshCommunities() {
+    if (!communityRefreshPending && Date.now() - communitiesReadAt > 60 * 1000) loadCommunitiesFromDb();
+  }
   async function loadCommunitiesFromDb() {
     if (!communitiesAreShared()) return;
+    communitiesReadAt = Date.now();
     const request = { uid: state.account.userId };
     communityRefreshPending = request;
     try {

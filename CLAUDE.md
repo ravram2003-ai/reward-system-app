@@ -44,15 +44,14 @@ repeat them and the app stays consistent.
 - **Words people see:** *community* (you + others), *goal* (just you), *check-in* (one thing you do and count),
   *username*. Never show "world", "system", "rule", "handle" or "Build" in the UI. The code keeps its
   old names (`world`, `system`, `rule`), so don't rename those.
-- **Navigation:** bottom tabs = **Today · Feed · (+) · Communities · Friends**. Header = **Search ·
-  Alerts (bell) · Chats · your picture (your profile)**, each badge its own live count. Communities and
-  Friends are always two separate tabs: places and people. There is no Worlds or Build tab. On desktop
-  the same tabs sit in the left column and nothing else does (no sidebar widgets). Friends stays at the bottom, not Search:
-  you go there every day (who's in, cheer, nudge, requests), and Search is one tap away in the header of every screen.
+- **Navigation:** bottom tabs = **Today · Feed · (+) · Communities · Profile** (your picture). Header = **Search ·
+  Friends · Alerts (bell) · Chats**, each badge its own live count, on every screen. Communities and
+  Friends are always two separate pages: places and people. There is no Worlds or Build tab. On desktop
+  the same tabs sit in the left column and nothing else does (no sidebar widgets). Profile and Friends swapped places on purpose; don't swap them back.
 - **Search** finds people, communities to join, your own communities and goals, and your check-ins (with Log).
 - **Communities tab:** where your communities and goals live, and the only place they're listed. A switch, **Communities / Goals** (never "Just me"),
-  and under it each one as its own little world: its color (or its background picture) in a band at the
-  top with its face and your ring for today, and every word below it on a plain dark surface, never on the
+  and under it each one as its own little world: its color (or its picture, and then no badge) in a band at the
+  top with your ring for today, and every word below it on a plain dark surface, never on the
   picture. Under the name each world shows one thing you pick in Edit (`WORLD_SHOWS`): your place this week,
   how far to the next person, and who checked in last today, a friend before anyone newer (the default;
   `worldLatest`), leaders this week (top three and always you), who's in, your check-ins, or your week. A
@@ -70,7 +69,7 @@ repeat them and the app stays consistent.
   you haven't done), then one plain line: yesterday until you log something, then what's done, and your days in a row. A counter short of
   its goal is "6,200 steps so far", never "done". Then **the race** (`raceHtml`): whoever is closest to you
   this week in points, two bars, tap for that community's Standings; nothing when nobody is close. Then **Who's in today** (`newsHtml`): up to three
-  updates in plain words, what a friend did and when, or that they're well ahead of their own last week, each with one tap to cheer. No rings on
+  updates in plain words, what a friend did and when, or that they're well ahead of their own last week, each with one tap to cheer and one to message. No rings on
   people there (nobody could tell what they meant), never a points sum, and don't call it "Your people". The app always
   writes it from what's really logged. AI may word your own line better (`wordBrief`: once an hour, five a day, nothing about other people is
   sent) and its words only show while they're still true. There is no separate recap card in Coach.
@@ -79,7 +78,9 @@ repeat them and the app stays consistent.
   done it already, "Last time was in July". One tap logs it in every place it counts (Undo takes all of it back). **What you finish leaves the list and the
   next thing you still have to do takes its place**; the others stay where they are. "2 done ›" opens today in Your week. Your habits come first, then what
   you've done before, then one thing that's **New for you** (`tryNext`), with a reason. When your habits are done (and at least three things) it says "Your list is
-  done", offers **Post your day** (then "Your day is posted") and keeps one bonus under it. **One more thing** at the bottom adds the next best one. The app picks
+  done", offers **Post your day** (then "Your day is posted") and keeps one bonus under it. It is **always three**: **Swap one for something else** at the bottom trades the least pressing
+  (`swapNext`: something new first, then what you do least; never what you've started or what a group or a place is waiting on, unless that's all there is) for the best one not shown, in the same
+  spot, with Undo. What you swapped out isn't something you still have to do, and a finished list stays finished. When three show but fewer finish your list, the line names those ("The rest is extra"). The app picks
   (instant, always true); AI may only word the line over the list.
 - **"New for you" is never something you've done**, ever, anywhere or under another name (`everLogged`, `aboutWords`, `sameThing`): "Pages read" isn't offered to
   someone who logs "Reading", and a thing done today isn't offered again as its twin.
@@ -105,12 +106,14 @@ repeat them and the app stays consistent.
 - **What you finish sinks to the bottom** (`sinkDone`) of its list. A counter is finished at its goal. Nothing moves under your finger:
   places hold while you're tapping, then everything glides at once. It is only how today is drawn; your own order isn't changed.
 - **Edit is about one community or goal** (`openCustomize(key)`): from Communities → Edit → tap one, or the sliders on its page. Whether it
-  counts on Today, what its tile shows, its check-ins (order, and which you see), Invite, Settings / About / Edit check-ins, and Background.
+  counts on Today, what its tile shows, its check-ins (order, and which you see), Invite, Settings / About / Edit check-ins, and Picture.
   No ⋯ menus on cards. The arrangement is yours alone and lives in `profiles.world_layout`. A hidden check-in leaves your count, your
   ring, Up next and Coach's reminders, but stays loggable from "+" and still scores.
-- **Every community and goal has a face** (`worldFaceHtml`): its picture, or a colored badge with an icon or
-  initials from its name. Squares are places, circles are people. Use it wherever one is listed. The owner
-  sets the picture on its page or in its settings.
+- **Every community and goal has a face** (`worldFaceHtml`): its picture, small, or a colored badge with an icon or
+  initials from its name. Squares are places, circles are people. Use it wherever one is listed.
+- **One picture per place** (`pictureOf`, `worldPicture`): it's the top of its page, its tile and its small face everywhere. There is no second, smaller
+  picture to set, and no badge next to the picture on its own page or tile. The owner changes it with the camera on its page ("Add a picture" while there's none), in Edit or in
+  its settings: one sheet (`openWorldBgPicker`) with a photo or a color. Without one it has its planet.
 - **One post page** (`openPostComposer`) for everything you post. Don't bring back a second screen or sheet. Ways in: "+", **Post** on the toast,
   **Post your day**, the box on Feed (New post on your profile), and a community's message box. Each opens it with the right things on;
   Back and ✕ return you to where you were.
@@ -123,9 +126,11 @@ repeat them and the app stays consistent.
 - **Group streak** (the flame on a community card) = days in a row with at least two people in, so
   nobody carries it alone. Confetti plays when you finish your Up next list or a community, or everyone is in, never otherwise.
 - **The order of your communities is yours.** Only you change it, in Edit on Communities.
-- **A community's page** reads top to bottom: who's in today and your numbers, your check-ins (always there, whichever tab is open),
+- **A community's page** reads top to bottom: one line with what the others just did there (`communityNewsHtml`: "Maya logged Focus time, 75 min · 5m ago", a
+  few words they wrote, a photo, or who has a timer running; today and yesterday, six at most, everybody once before anybody twice, never you and nobody you
+  blocked). It moves on every few seconds, waits while you're on it, stays put under reduced motion, and a tap opens Activity. Then who's in today and your numbers, your check-ins (always there, whichever tab is open),
   then the tabs **Standings · Activity · Compete · Members**, which stay in view as you scroll. Standings is only the ranking:
-  Points or one measure (steps, sleep…), and Today / This week / Month / All time. Live matches are in Compete and Trends open
+  Points or one measure (steps, sleep…), and Today / This week / Month / All time, with Cheer or Nudge and **Message** beside everyone but you. Live matches are in Compete and Trends open
   from your numbers, so don't put either back in Standings. Activity = every member's logs merged per person per day + messages / photos / notes, with
   likes and comments. Members only (RLS). Logging never creates a post; the day "anchor" post is
   created on demand (ensure_activity_post). Its members also see its posts in their Feed (see Feed). Members
@@ -178,11 +183,13 @@ repeat them and the app stays consistent.
 - **The timer:** one at a time, kept by the server for communities, running on with the app closed. Its bar sits
   over the tabs on every screen. People in the community see who is at it right now. A very long one asks
   before it counts; you can always count less, never more.
-- **Friends = its own tab, never mixed with Communities.** Requests, who has checked in today, who hasn't, people you may know.
+- **Friends = its own page (in the header), never mixed with Communities.** Requests, who has checked in today, who hasn't, people you may know.
   Each row says in words what they did today or when they last logged.
   One tap to **Cheer** (checked in) or **Nudge** (not yet), one to message. Friends can nudge each other once a day
   unless you switch "Friends can nudge me" off; anyone else needs "Community members can nudge me" on and you
   behind (`can_nudge`). Nudge only shows on people it works for (`people_i_can_nudge`).
+- **Message** (`messageButton`, `messagePerson`) is the same small button wherever people are listed: Friends, Members, Standings, Who's in today. Friends and public
+  accounts take messages (the database decides). For someone private who isn't a friend it says so before you've written anything, and offers **Add friend**.
 - **Someone's profile** leads with streak and "You and <name> today" (both people's progress in each
   shared community) before photos.
 - **Browser history is real:** one entry per screen change, so hardware Back steps back in-app.
@@ -192,9 +199,9 @@ repeat them and the app stays consistent.
   accepts; you can cheer, nudge and see each other's day). **Follow** is the lighter, one-way option
   on public profiles (you see their posts). Private profiles are **fully locked** (name, avatar and
   "Add friend" only) until the owner accepts. Follower/following counts may show on both.
-- **Own profile** shows what others see, plus **Edit profile** (photo, name, username, bio, cover, what
-  shows under "Working on") and
-  a separate **Settings** page (privacy, nudges, devices, sign out). Follow/Message are hidden on it.
+- **Own profile** (the last tab) shows what others see, plus two small buttons beside your picture: **Edit profile** (photo, name, username, bio, cover, what
+  shows under "Working on") and a gear for the separate **Settings** page (privacy, nudges, devices, sign out). Your photo and cover are only changed in
+  Edit profile, so no cameras on the profile itself. Follow/Message are hidden on it.
 - **"Working on" on a profile** is one line with "See all". You pick what it shows. Until you do: your
   communities, no goals. A private community is only ever shown to its members, and a goal shows its name
   only (`profile_showcase()` decides, not the app).
@@ -242,10 +249,15 @@ repeat them and the app stays consistent.
   to a community and to friends makes two linked posts (`shared_from`), each with its own thread (Activity
   comments never leak). Activity has no post button of its own, only a "Posted to friends ✓" tick on yours.
   On a profile, Photos = pictures, Posts = everything posted there, words included.
-- **Onboarding (4 steps, shown once via `profiles.onboarding_completed`):** Welcome →
-  Create profile (name, photo, public/private) → interests (popular + niche + add-your-own
-  + level + how-you-stay-on-track) → AI picks (a generated personal system + public
-  systems to copy + communities to join). **The old "Build my own / Join a community"
+- **Onboarding (5 steps, shown once via `profiles.onboarding_completed`):** Welcome → Your profile (photo, name, username, a line about you, who sees your posts) →
+  What do you want to work on? (tiles, or your own) → **Your first goal** → **Do it with others**, then Today.
+  The first goal is a short talk about **one** of the things you picked, never all of them at once (`startSetupTalk`): which one first, one question about it (`ONBOARDING_ASKS`),
+  then AI's own questions (two at most, "Skip the questions" is always there), and then the goal. You can change it in your own words, start over, or say **Not now**. It's the same talk as Create
+  (`chatLogHtml`, `chatSayHtml`, `onChatClick`), so don't build a second one. Nothing is made until **Start with this goal**. Yes or no, the last step offers public communities to join, the ones about your goal first.
+  Never ask how far along you are or what keeps you on track: with several things picked there's no one answer.
+  **Back** is at the top of every step after the first, the phone's own Back does the same, and nothing you typed, picked or were asked is lost.
+  If AI can't help, it says it's a starter and offers Try again.
+  **The old "Build my own / Join a community"
   fork is removed — do not bring it back.** To re-test, reset `onboarding_completed`.
 - **Errors in plain words.** People read what didn't happen and what to do, never the database's own text;
   that goes to the console (`communityDbError`, and a last check in `showToast`).

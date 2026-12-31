@@ -9,16 +9,27 @@ Do it once at desktop width and once at ~390px (phone).
 - [ ] Migrations in `supabase/MIGRATIONS.md` are all applied to the env you're testing.
 
 ## Onboarding (reset `profiles.onboarding_completed = false` to re-trigger)
-- [ ] New account sees 4 steps: Welcome → Your profile → What do you want to work on? → You're all set
-      (NOT the old "Build my own / Join a community" fork).
-- [ ] The last step offers a first goal, communities to join and goals to copy; none of the lists is empty.
+- [ ] New account sees 5 steps: Welcome → Your profile → What do you want to work on? → Your first goal → Do it with others (NOT the old "Build my own / Join a community" fork). Nothing asks how far along you are or what keeps you on track.
+- [ ] Your profile takes a photo, name, username and "About you", and all of it is on your profile afterwards.
+- [ ] Back (at the top, and the phone's own) goes one step back from every step but the first, and what you typed, picked and answered is still there.
+- [ ] Pick Running and Reading: it asks which one first, then one question about that one, then AI's own. Tap or type an answer. The goal is about that one, with your numbers. Pick just one thing: it goes straight to the question. Pick nothing: it asks what you'd like to do more of.
+- [ ] "Skip the questions" makes the goal right away. "Tell me what to change" changes it. "Start over" starts the talk again, even while it's thinking, and the old answer never turns up.
+- [ ] With AI down: "AI didn't set this one up" and why, a starter, and Try again, which goes back to AI's questions.
+- [ ] "Start with this goal" or "Not now" both lead to communities to join, the ones about your goal first. Join says Joined. Back from there shows your goal as already yours and doesn't make it twice.
+- [ ] After Go to Today, Back doesn't bring setup up again.
 - [ ] Skip works at every step; finishing lands on Today and only shows once.
+
+## Getting around
+- [ ] Bottom tabs: Today, Feed, +, Communities, Profile (your picture). Header on every screen: Search, Friends, Alerts, Chats, each with its own count. Friends is lit in the header while you're there.
+- [ ] Your profile: the name, buttons, numbers and "Working on" share one left edge at phone, tablet and desktop width.
 
 ## Core daily loop
 - [ ] Today has three parts and nothing to manage: the brief, Up next, Your week. No Edit, no "+ New", no switch.
 - [ ] The brief: a short warm headline, then one plain line: yesterday until you log something, then what's done and what's next; "That's everything" (or similar) only when it is. A counter short of its goal says "so far". No numbers badge in it.
-- [ ] The brief shows who you're closest to this week in points (two bars; tap opens that community's Standings) and up to three updates in words: what a friend did and when, with a cheer. No rings on people. With you in and nobody else it says so.
+- [ ] The brief shows who you're closest to this week in points (two bars; tap opens that community's Standings) and up to three updates in words: what a friend did and when, with a cheer and a message button (opens the chat; Back returns to Today). No rings on people. With you in and nobody else it says so.
 - [ ] Up next: "Don't forget …" names one you haven't started, then three check-ins with a true reason each (days in a row, who did it, puts you ahead of someone, a group streak, "Last time was in July"). One tap logs it everywhere it counts and Undo takes all of it back. A finished one gets its tick, leaves, and the next thing you still have to do takes its place; the other two don't move. When your habits are done: "Your list is done", Post your day, and one bonus below.
+- [ ] Up next is never more than three. "Swap one for something else" trades the least pressing one for the best one not shown, in the same place, says which for which, and Undo puts it back. Keep going: always three, none twice, nothing already done, and it comes round again. After the list is done, "Something else" changes the bonus and the list stays done.
+- [ ] When three show but two finish your list, the line names those two and says the rest is extra.
 - [ ] "New for you" is never something you've done: log "Reading", and a "Pages read" elsewhere isn't suggested; one you last did months ago says when, not "New for you".
 - [ ] Edit a check-in → Which days? → pick some: on other days it isn't in Up next, breaks no streak and doesn't lower your week, and it can still be logged. It survives a reload.
 - [ ] After a log, the toast has Post and Undo. Post opens the post page with that check-in on and its community chosen; nothing posts until you press the button.
@@ -44,10 +55,11 @@ Do it once at desktop width and once at ~390px (phone).
 
 ## Edit and post your day
 - [ ] Communities → Edit → tap one (or the sliders on its page): "Count it on Today", its check-ins (drag, tap the handle, arrow keys; a switch hides one). **It survives a reload.**
-- [ ] In it, Invite, Settings (About if you don't run it; Edit check-ins for a goal) and Background all work, and Back from there returns to where you were.
+- [ ] In it, Invite, Settings (About if you don't run it; Edit check-ins for a goal) and Picture all work, and Back from there returns to where you were.
 - [ ] A hidden check-in is gone from Today and the community page but can still be logged from "+".
 - [ ] "+" has no Edit and no suggestions: the box, Choose a check-in, then Make it a post (optional).
-- [ ] Every community and goal shows its picture or a colored badge on Communities, "+", Edit and "Who sees it?". Settings → Add a picture changes it everywhere.
+- [ ] Every community and goal shows its picture or a colored badge on "+", Edit and "Who sees it?". There is one picture: set it from the camera on its page, Edit → Picture or Settings, and it's at the top of its page, on its tile and in its small face. No badge beside it on its page or tile. A color works too, and Remove brings its planet back. Someone who doesn't own it sees no camera.
+- [ ] The name on a page is easy to read over a very bright picture.
 - [ ] Finish a community's check-ins on its page → "Post your day" opens the post page: its progress card on top, today's check-ins from there, community on, friends off. Nothing posts without words or a photo. Back and ✕ return to the same spot on its page.
 - [ ] Post it to the community only → "Posted here ✓" and "Post your day" is still there. Tap it: only friends are offered, on, with your words. Then both ticks, no button. One item in Activity (your day, with the words on it), one post for friends.
 - [ ] The other way round (friends first, then the community) works the same.
@@ -94,7 +106,7 @@ Do it once at desktop width and once at ~390px (phone).
 - [ ] Friends: accept/decline a request, Cheer someone who's in, Nudge a friend who isn't (a second time that day says you already did), Message opens the chat. With their "Friends can nudge me" off there is no Nudge button.
 - [ ] A public profile shows Add friend + Follow; a private one is locked with Add friend only.
 - [ ] "You and <name> today" shows both people's progress; tapping a card opens the community.
-- [ ] Your own profile has Edit profile and Settings (Follow/Message hidden); Back returns.
+- [ ] Your own profile has a small Edit profile and a gear (Settings) beside your picture (Follow/Message hidden); Back returns. No cameras there: your photo and cover change in Edit profile.
 - [ ] "Working on" is one line; See all opens it. Edit profile → Working on: switches choose what shows (goals start off); Cancel keeps the old choice. A private community never shows to someone who isn't in it.
 
 ## Search
@@ -102,10 +114,12 @@ Do it once at desktop width and once at ~390px (phone).
 
 ## Communities
 - [ ] Communities tab: a tile per community (also ones hidden from Today) with your place this week, how far you are from the next person, and who checked in last (a friend before someone newer; "now" while their timer runs); tap opens its page, Back returns here; + New at the top makes one; "Find a community" opens search.
+- [ ] A community's page starts with one line about what someone else did there and when. It moves on by itself through up to six, shows messages and photos too, never you or anyone you blocked, and a tap opens Activity. Someone with a timer on comes first. Leave for a minute and come back: what's new is first, and half a message you were typing is still there. A goal has no such line.
 - [ ] Communities → Edit: drag one onto another and it takes that place (mouse: at once; phone: hold, then drag; a swipe still scrolls). It survives a reload. Tap one → its settings only. Done ends it.
 - [ ] Edit → tap one → What it shows: each choice changes the tile. It starts on My rank. Leaders this week has the top three and always you, with the same points as its page's weekly standings.
 - [ ] Communities → Goals: a tile per goal with your week; New goal makes one, and Back from its page returns here, not to Create.
-- [ ] Open a community: who's in and your numbers, then your check-ins, then Standings · Activity · Compete · Members, which stay in view while you scroll. Your check-ins stay on every tab. Standings is only the ranking; its chips re-rank by one measure.
+- [ ] Open a community: who's in and your numbers, then your check-ins, then Standings · Activity · Compete · Members, which stay in view while you scroll. Your check-ins stay on every tab. Standings is only the ranking; its chips re-rank by one measure. Everyone but you has Cheer or Nudge and Message, and the numbers line up.
+- [ ] Message from Standings: a friend or a public account opens the chat, and Back returns to Standings. Someone private who isn't a friend: it says so and offers Add friend.
 - [ ] A community with more than eight check-ins: Show all → "Find a check-in" narrows the list, and logging from there works.
 - [ ] Search finds your own check-ins too, and Log there opens the log sheet.
 - [ ] Trends on a goal's page, and from Your week on Today or the numbers on a community: tap a day and the percent, the facts and the list are that day's (same count as the list under it); tap it again for the whole week. Slide along the bars; use the arrows; switch Week, 4 weeks, 8 weeks. Tap a check-in for just that one, then All check-ins. In a community, pick someone else, and tap a day under Everyone for who was in. A new goal says "Day one".

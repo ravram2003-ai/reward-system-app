@@ -76,10 +76,13 @@ repeat them and the app stays consistent.
   sent) and its words only show while they're still true. There is no separate recap card in Coach.
 - **Up next** (`nextUp`, `sayWhy`): "Don't forget **Steps** and 2 more", then three check-ins, picked by what you do most and at this time of day, each
   once however many communities count it, and each with its true reason: a group streak that needs you, days in a row, "Puts you ahead of Priya", who has
-  done it already. Something you've never done comes after your habits and only with a reason (`tryNext`). One tap logs
-  it in every place it counts (Undo takes all of it back). **What you finish leaves the list**; "2 done ›" opens today in Your week. When nothing is left it
-  says so and offers **Post your day** (then "Your day is posted"). The rest don't change under your finger. **One more thing** at the bottom adds the next best one. The app picks
+  done it already, "Last time was in July". One tap logs it in every place it counts (Undo takes all of it back). **What you finish leaves the list and the
+  next thing you still have to do takes its place**; the others stay where they are. "2 done ›" opens today in Your week. Your habits come first, then what
+  you've done before, then one thing that's **New for you** (`tryNext`), with a reason. When your habits are done (and at least three things) it says "Your list is
+  done", offers **Post your day** (then "Your day is posted") and keeps one bonus under it. **One more thing** at the bottom adds the next best one. The app picks
   (instant, always true); AI may only word the line over the list.
+- **"New for you" is never something you've done**, ever, anywhere or under another name (`everLogged`, `aboutWords`, `sameThing`): "Pages read" isn't offered to
+  someone who logs "Reading", and a thing done today isn't offered again as its twin.
 - **Certain days:** a check-in can be for some days of the week only (`rule.days`, "Which days?" in its editor, `isDueOn`). On the others it isn't in Up next,
   your ring or Coach's reminders, breaks no streak and never counts against your week. You can still log it.
 - **Your week** (`weekCardHtml`, `openWeek`): the percent, a bar a day, against last week, then what's **Strongest** and what's **Slipping** or
@@ -134,7 +137,8 @@ repeat them and the app stays consistent.
   not, and any member can start one. The number on the tab is what you're in or have to answer.
   They run in whole days, so the clock and the counted days always match. One scorer (`contestScore`): points,
   or a check-in's real amount. Winners show in the next round at once for everyone; a tie sends through whoever
-  was drawn first. Calling one off asks twice. A standalone bracket or duel never gets its own colors or emojis.
+  was drawn first. Calling one off asks twice. A one on one you asked for can be
+  cancelled until they answer (`cancel-challenge.sql`), with Undo. A standalone bracket or duel never gets its own colors or emojis.
 - **Trends** (`renderTrends`, on a goal's page, and in a sheet from a community's numbers): one chart and one set of numbers, always
   about the same thing (`trendView`). **Week** (a bar a day), **4 weeks** (a square a day, brighter = more done) or **8 weeks** (a bar a
   week). Tap a day or a week, or slide along the bars, and the big number, the three facts and the list under it become that one's; the

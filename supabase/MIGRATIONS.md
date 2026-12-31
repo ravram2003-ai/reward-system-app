@@ -284,13 +284,20 @@ you know what's live in production.
   what (24 checks), then one real timer started, stopped and undone. Not run → the app still works, but Start
   says it couldn't start the timer and tracker numbers in a community only show on your own screen.
 
-- [ ] **37. friend-nudges.sql** — friends can nudge each other. Adds `profiles.allow_friend_nudges` (on by default),
+- [x] **37. friend-nudges.sql** — friends can nudge each other. Adds `profiles.allow_friend_nudges` (on by default),
   `can_nudge(target)` (a friend who allows it, or `is_member_nudgeable`; never across a block) and
   `people_i_can_nudge()` (signed-in people only; who gets a Nudge button), and replaces the policy "signals insert
   as self" with the same one using `can_nudge`. Still one nudge per person per day. *(depends on signals, messaging,
   friends, communities)*. Tried on the live database on 2026-12-29 and rolled back: friend ok, second one that
   day refused, switched off refused, not a friend refused, in someone else's name refused, anon refused.
-  Not run yet → the app still works, but nobody gets a Nudge button and the "Friends can nudge me" switch is hidden.
+  **Applied 2026-12-30** via MCP. Not run → the app still works, but nobody gets a Nudge button and the "Friends can
+  nudge me" switch is hidden.
+
+- [x] **38. cancel-challenge.sql** — take back a one on one you asked for. Adds one policy, "challenges cancel by
+  challenger": you can delete your own challenge while it's unanswered, nobody else's and nothing that has started.
+  *(depends on challenges)*. **Applied 2026-12-31** via MCP and tried live in a transaction that was rolled back:
+  signed out refused, the one who was asked refused, already started refused, your own unanswered one removed.
+  Not run → the app still works, but Cancel request says it couldn't cancel it.
 
 ## Edge functions (deploy separately, not via SQL editor)
 - **AI functions are for signed-in people only.** `parse-log`, `coach-chat`, `food-estimate` and
@@ -310,6 +317,7 @@ you know what's live in production.
   Verified live after deploying: `checkin` → `{"copy":{"intro":"It's around your usual protein
   time.","q":{...}}}`; `recap` → a warm 1-sentence recap; and the original generate path still
   returns a full system (no regression). `verify_jwt` left ON.
+  **v15 on 2026-12-31** via MCP: the brief also returns `asks`, four lines for the box at the top of Feed.
 - `supabase functions deploy create-chat` — the chat that sets up a community or goal. Needs
   `ANTHROPIC_API_KEY`, uses `_shared/ai-guard.ts` and shares the `bright-api` daily limit. Not deployed →
   Create falls back to a ready-made starter. **Deployed v1 on 2026-12-29** via MCP (`verify_jwt` ON): the anon

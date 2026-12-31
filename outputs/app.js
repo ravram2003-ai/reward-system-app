@@ -179,7 +179,7 @@
     streakMilestones: {},   // { "<type>:<id>": highestMilestoneCelebrated } — celebrate each badge once
     streakRiskDay: "",      // YYYY-MM-DD the streak-at-risk nudge last showed (once/day, later in the day)
     worldLayout: null,      // what Today shows and in what order (see worldLayoutState), mirrors profiles.world_layout
-    nextUp: null,           // { day, size, ids }: today's few under "Up next", so what you finish stays ticked there
+    nextUp: null,           // { day, more, ids }: today's few under "Up next", in the places they were shown
     checkinSkips: {},       // { dateKey: { "<ctxId>:<ruleId>": 1 } } — quick check-in "No"/skip, today only
     systems: [
       {
@@ -6579,9 +6579,9 @@
 
   /* ── Up next ──────────────────────────────────────────────────────────────────────────────
      A few things worth doing now, never the whole list: what you do most, what you usually do at this
-     time of day, what you've started. Each says why it's there, from what's really logged. One you
-     finish gets its tick and leaves, so the list only ever holds what's left, and says so when that
-     is nothing. "One more thing" adds the next best one. */
+     time of day, what you've started. Each says why it's there, from what's really logged. When you
+     finish one it gets its tick, leaves, and the next thing you still have to do takes its place.
+     Once everything you usually do is done the list says so, and anything after that is a bonus. */
   const NEXT_COUNT = 3;
   let nextNow = null;   // the last one worked out, see the end of nextUp
   const dayPart = (hour) => hour < 12 ? 0 : hour < 18 ? 1 : 2;
@@ -6594,27 +6594,34 @@
       c.places.push({ t, rule, key: worldTileKey(t), ruleId: rule.id, full: checkinFull(rule, value), started: value > 0, most: checkinRuleAffinity(rule, t.type, t.id) });
       found.set(id, c);
     }));
-    const all = [...found.values()];
+    const all = [...found.values()], logged = everLogged();
     all.forEach((c) => {
       c.places.sort((a, b) => a.full - b.full || b.most - a.most);
       const { t, rule, full } = c.places[0], hour = coachUsualHourForRule(rule.id), when = hour === null ? part : dayPart(hour);
-      const most = Math.max(...c.places.map((p) => p.most));
-      Object.assign(c, { t, rule, full, most, score: (most + (c.places.some((p) => p.started) ? 1 : 0)) * (when === part ? 1.3 : when > part ? .8 : 1) });
+      const most = Math.max(...c.places.map((p) => p.most)), started = c.places.some((p) => p.started);
+      const mine = logged.get(c.id), words = aboutWords(rule.label), usual = started || (mine?.days > 1 && most >= .5);
+      // The same thing under another name: done today already, or that's the one you do. Then this one isn't offered.
+      const twin = [...logged.values()].filter((x) => x.id !== c.id && x.last > (mine?.last || "") && sameThing(words, x.words)).sort((a, b) => b.last.localeCompare(a.last))[0];
+      Object.assign(c, { t, rule, full, most, words, usual, last: twin?.last || mine?.last || "", spare: !usual && !!twin && (twin.last === todayIso || found.has(twin.id)),
+        score: (most + (started ? 1 : 0)) * (when === part ? 1.3 : when > part ? .8 : 1) });
     });
-    const saved = state.nextUp?.day === todayIso ? state.nextUp : { day: todayIso, size: NEXT_COUNT, ids: [] };
-    const kept = saved.ids.map((id) => found.get(id)).filter((c) => c?.full);
-    const left = all.filter((c) => !c.full).sort((a, b) => b.score - a.score), habits = all.filter((c) => c.most > 0);
-    // What you do comes first. Something you've never done gets one place at most, unless you ask for more.
-    const known = left.filter((c) => c.score > 0), fresh = tryNext(left.filter((c) => !(c.score > 0)), habits, did);
-    const room = Math.max(0, saved.size - kept.length), list = known.slice(0, room);
-    list.push(...fresh.slice(0, Math.min(room - list.length, habits.length ? Math.max(0, 1 + saved.size - NEXT_COUNT - kept.filter((c) => !c.most).length) : room)));
-    if (!communitiesLoading()) state.nextUp = { ...saved, ids: kept.concat(list).map((c) => c.id) };
-    // `list` = what's left of it, `rows` = with the one you just ticked, until things settle, `all` = everything you finished today.
-    const rows = list.concat(kept.filter((c) => settleTimer && todayPlaces.next?.includes(c.id)));
-    return nextNow = { list, rows, open: list.length, done: kept.length, all: all.filter((c) => c.full).length, more: left.length > list.length };
+    const saved = state.nextUp?.day === todayIso ? state.nextUp : { day: todayIso, ids: [] }, ids = saved.ids, extra = saved.more || 0;
+    const left = all.filter((c) => !c.full && !c.spare).sort((a, b) => b.score - a.score || b.last.localeCompare(a.last)), done = all.filter((c) => c.full).length;
+    const usual = left.filter((c) => c.usual), before = left.filter((c) => !c.usual && c.last);
+    // What you do comes first, then what you've done before. Something you've never done gets one place, unless you ask for more.
+    const fresh = tryNext(left.filter((c) => !c.usual && !c.last), all.filter((c) => c.most > 0), did).sort((a, b) => ids.includes(b.id) - ids.includes(a.id));
+    const queue = usual.concat(before, all.some((c) => c.usual) ? fresh.slice(0, 1 + extra) : fresh);
+    const open = Math.min(queue.length, Math.max(usual.length, NEXT_COUNT - done));
+    // `rows` = what shows: the best of them, with the one you just ticked until things settle. Whatever takes a place that's free stays in it.
+    const held = ids.map((id) => found.get(id)).filter((c) => c?.full && settleTimer && todayPlaces.next?.includes(c.id));
+    const best = queue.slice(0, Math.max(0, (open ? NEXT_COUNT : 1) + extra - held.length)), joining = best.filter((c) => !ids.includes(c.id));
+    const rows = ids.map((id) => found.get(id)).map((c) => held.includes(c) || best.includes(c) ? c : joining.shift()).filter(Boolean).concat(joining);
+    if (!communitiesLoading()) state.nextUp = { day: todayIso, more: extra, ids: rows.map((c) => c.id) };
+    return nextNow = { list: rows.filter((c) => !c.full), rows, open, held: held.length, all: done, more: usual.length + before.length + fresh.length > best.length };
   }
   /* Never done it: worth trying when others did it today, or when it's like something you do. Best
-     first, and each remembers which (`fresh`). Nothing medical is suggested on anyone's account. */
+     first, and each remembers which (`fresh`). Nothing medical is suggested on anyone's account, and
+     two names for one thing are one suggestion. */
   const CHECKIN_FAMILY = { run: "move", steps: "move", barbell: "move", bike: "move", heart: "move", book: "mind", clock: "mind", code: "mind", music: "mind", moon: "calm", leaf: "calm", phone: "calm", sun: "calm", food: "body", droplet: "body" };
   function tryNext(items, habits, did) {
     const kind = (rule) => CHECKIN_FAMILY[ruleIconKey(rule.label)];
@@ -6624,7 +6631,34 @@
       c.fresh = { names, like: kin ? checkinName(kin.rule) : "" };
     });
     const worth = ({ fresh }) => fresh.names.length * 2 + (fresh.like ? 1 : 0);
-    return items.sort((a, b) => worth(b) - worth(a));
+    return items.sort((a, b) => worth(b) - worth(a)).filter((c, i) => !items.slice(0, i).some((x) => sameThing(x.words, c.words)));
+  }
+  /* What a check-in is about, whatever it's called or counted in: "Pages read" and "Reading" are the same
+     thing, "Miles run" and "Miles walked" aren't. */
+  const PLAIN_WORDS = /^(a|an|the|my|of|for|to|and|or|in|on|at|with|per|each|every|day|days|daily|today|week|weekly|morning|afternoon|evening|night|time|session|sessions|block|blocks|log|logs|logged|track|tracked|record|h|hr|hrs|hour|hours|min|mins|minute|minutes|page|pages|rep|reps|set|sets|glass|glasses|cup|cups|up|ups|count|total|done|did|do|get|go|\d+)$/;
+  const PAST_WORDS = { slept: "sleep", ran: "run", wrote: "write", ate: "eat", swam: "swim", rode: "ride" };
+  function aboutWords(label) {
+    const words = normPostLabel(label).split(/[^\p{L}\p{N}]+/u).filter(Boolean), main = words.filter((x) => !PLAIN_WORDS.test(x));
+    return (main.length ? main : words).map((x) => (PAST_WORDS[x] || x).replace(/(ied|ying|y)$/, "i").replace(/^(.{3,}?)(ing|ed|ion|es|s|e)$/, "$1").replace(/(.)\1$/, "$1"));
+  }
+  function sameThing(a, b) {
+    const not = (words) => words.some((x) => /^(no|not|without|avoid|les|skip|quit|fre)$/.test(x)), [few, many] = a.length > b.length ? [b, a] : [a, b];
+    return few.length > 0 && not(a) === not(b) && few.every((x) => many.includes(x));
+  }
+  // Everything you've ever logged, once each: what it's about, how many days lately, and the last one.
+  function everLogged() {
+    const days = habitDays(), last = habitMemo.last, ever = new Map();
+    const add = (place, rules) => (rules || []).forEach((rule) => {
+      const key = `${place}|${rule.id}`, day = last.get(key);
+      if (!day) return;
+      const id = ruleActivityKey(rule), x = ever.get(id) || { id, words: aboutWords(rule.label), last: "", days: 0 };
+      if (day > x.last) x.last = day;
+      x.days = Math.max(x.days, days.get(key)?.size || 0);
+      ever.set(id, x);
+    });
+    (state.communities || []).forEach((c) => add("community:" + c.id, c.system?.rules));
+    (state.systems || []).forEach((s) => add("personal:" + s.id, s.rules));
+    return ever;
   }
   // Who else has done each check-in today, friends first.
   function othersDid(people) {
@@ -6649,33 +6683,36 @@
       const [n, habit] = pickReason(c), names = did.get(c.id) || [], own = !names.length || (n > 3 && !runs++);
       const group = c.places.map((p) => p.t).find((t) => t.type === "community" && streaks[t.id] > 1 && !saved.has(t.id) && (active.get(t.id)?.size || 0) < 2 && !active.get(t.id)?.has("me"));
       if (group) saved.add(group.id);
-      const mine = habit.replace(/^You’(re on|ve done it) |\.$/g, "") || c.places.map((p) => p.t.name).join(", ");
+      const mine = habit.replace(/^You’(re on|ve done it) |\.$/g, "") || (c.last ? `Last time was in ${lastMonth(c.last)}` : c.places.map((p) => p.t.name).join(", "));
       [c.why, c.plain] = group ? [`${streaks[group.id]}-day group streak`, "keeps a group streak going"]
         : c === pass ? [`Puts you ahead of ${race.name}`, "moves them up a place in the standings"]
         : c.fresh ? [`New for you. ${c.fresh.names.length ? whoDid(c.fresh.names) : c.fresh.like ? `Goes with ${c.fresh.like}` : "Give it a try"}`, "new, never done before"]
         : own ? [mine, mine] : [whoDid(names), `${plural(names.length, "other person").replace("persons", "people")} did it today`];
     });
   }
+  const lastMonth = (day) => new Date(day + "T12:00:00").toLocaleDateString(undefined, { month: "long", ...(day.slice(0, 4) === todayIso.slice(0, 4) ? {} : { year: "numeric" }) });
   const nextFacts = ({ list }) => list.map((c) => ({ what: checkinName(c.rule), why: c.plain }));
-  function nextSay({ list, open, done, more }) {
-    if (!open) return more ? "That’s your list done." : "That’s everything.";
-    if (done) return open === 1 ? "One to go." : `${open} to go.`;
-    const first = list.find((c) => c.most > 0 && !c.places.some((p) => p.started));
+  function nextSay({ list, open, all }) {
+    if (!open) return "That’s your list done.";
+    const name = (c) => `<b>${escapeHtml(checkinName(c.rule).replace(/^(log|track|record) (?=\S)/i, ""))}</b>`;
+    if (all) return open > 1 ? `${open} to go.` : list.length > 1 ? `Just ${name(list.find((c) => c.usual) || list[0])} left. The rest is extra.` : "One to go.";
+    const first = list.find((c) => c.most > 0 && !c.places.some((p) => p.started)), more = Math.min(open, list.length) - 1;
     if (!first) return "Small things to get you going.";
-    return `${new Date().getHours() >= 18 ? "Still time for" : "Don’t forget"} <b>${escapeHtml(checkinName(first.rule).replace(/^(log|track|record) (?=\S)/i, ""))}</b>${open > 1 ? ` and ${open - 1} more` : ""}.`;
+    return `${new Date().getHours() >= 18 ? "Still time for" : "Don’t forget"} ${name(first)}${more > 0 ? ` and ${more} more` : ""}.`;
   }
   function nextUpHtml(next) {
-    const { list, rows, open, all, more } = next, ai = briefToday();
+    const { rows, open, held, all, more } = next, ai = briefToday();
     if (!rows.length && !all) return "";
     const count = all ? `<button type="button" class="td-new" data-week-today aria-label="${all} done today. See them">${all} done${svgIcon("chevron-right", "icon-sm")}</button>` : "";
     const add = more ? `<button type="button" class="td-all" data-nx-more data-td-focus="more" data-td-place="more">${svgIcon("sparkle", "icon-sm")}One more thing</button>` : "";
-    if (!rows.length) return `<section class="nx is-done" aria-label="Up next">
-        <span class="nx-tick" aria-hidden="true">${svgIcon("check", "")}</span><h3>${more ? "Your list is done" : "That’s everything for today"}</h3><p>${more ? "Anything more is a bonus." : "No tasks left. Enjoy the rest of your day."}</p>${dayToPost() ? `<button type="button" class="br-post" data-post-day>${FEED_SHARE_SVG}Post your day</button>` : `<p class="nx-posted">${svgIcon("check", "icon-sm")}Your day is posted</p>`}${count}${add}
+    const list = rows.length ? `<ul class="td-rows">${sinkDone("next", rows, (c) => c.id, (c) => c.full).map((c) => todayRowHtml(c.t, worldTileKey(c.t), c.rule, { next: c })).join("")}</ul>` : "";
+    if (!open && !held) return `<section class="nx is-done" aria-label="Up next">
+        <span class="nx-tick" aria-hidden="true">${svgIcon("check", "")}</span><h3>${list ? "Your list is done" : "That’s everything for today"}</h3><p>${list ? "Anything more is a bonus." : "No tasks left. Enjoy the rest of your day."}</p>${dayToPost() ? `<button type="button" class="br-post" data-post-day>${FEED_SHARE_SVG}Post your day</button>` : `<p class="nx-posted">${svgIcon("check", "icon-sm")}Your day is posted</p>`}${count}${list}${add}
       </section>`;
     const say = open && ai.nextKey === JSON.stringify(nextFacts(next)) && briefAiHtml(ai.next) || nextSay(next);
     return `<section class="nx" aria-label="Up next">
         <header><h3>Up next</h3>${count}${say ? `<p>${say}</p>` : ""}</header>
-        <ul class="td-rows">${sinkDone("next", rows, (c) => c.id, (c) => c.full).map((c) => todayRowHtml(c.t, worldTileKey(c.t), c.rule, { next: c })).join("")}</ul>
+        ${list}
         ${add}
       </section>`;
   }
@@ -7239,7 +7276,7 @@
     if (add) { openAddWorld(add.dataset.worldAdd); return; }
 
     if (q("[data-nx-more]")) {
-      state.nextUp.size = Math.max(state.nextUp.size, nextNow.done + nextNow.open) + 1;
+      state.nextUp.more = (state.nextUp.more || 0) + 1;
       renderWorldGrid();
       saveState();
       return;
@@ -11444,16 +11481,18 @@
     const lists = [state.communityEntries || [], state.quickEntries || []];
     const same = habitMemo.day === todayIso && lists.every((l, i) => l === habitMemo.lists[i] && l.length === habitMemo.sizes[i]);
     if (same) return habitMemo.days;
-    const days = new Map(), oldest = offsetDate(-60);
+    const days = new Map(), last = new Map(), oldest = offsetDate(-60);
     const add = (place, e) => {
       const day = entryDateKey(e);
-      if (!(Number(e.amount) > 0) || day < oldest) return;
+      if (!(Number(e.amount) > 0)) return;
       const key = `${place}|${e.ruleId}`;
+      if (day > (last.get(key) || "")) last.set(key, day);
+      if (day < oldest) return;
       days.has(key) ? days.get(key).add(day) : days.set(key, new Set([day]));
     };
     lists[0].forEach((e) => { if (e.userId === "me") add("community:" + e.communityId, e); });
     lists[1].forEach((e) => add("personal:" + e.systemId, e));
-    habitMemo = { day: todayIso, lists, sizes: lists.map((l) => l.length), days };
+    habitMemo = { day: todayIso, lists, sizes: lists.map((l) => l.length), days, last };
     return days;
   }
 
@@ -18404,8 +18443,8 @@
       <button type="button" class="primary-button challenge-send" data-challenge-send>Send challenge</button>
       <p class="challenge-send-note">It starts when ${escapeHtml(memberFirstName({ name: oppName }))} accepts.</p>`);
   }
-  async function sendChallenge() {
-    const d = challengeDraft; if (!d) return;
+  async function sendChallenge(d = challengeDraft) {
+    if (!d) return;
     const sendBtn = document.querySelector("[data-challenge-send]");
     if (sendBtn) { sendBtn.disabled = true; sendBtn.textContent = "Sending…"; }
     const res = await Promise.resolve(window.PointwellSignals.createChallenge({
@@ -18448,18 +18487,52 @@
     const res = await Promise.resolve(window.PointwellSignals.setChallengeStatus(id, {
       status: "active", start_at: now.toISOString(), end_at: end.toISOString()
     })).catch(() => ({ error: { message: "Couldn't accept." } }));
-    if (res && res.error) { if (btn) { btn.disabled = false; btn.textContent = origText; } showToast("Couldn't accept — try again"); return; }
-    if (res && res.challenge) applyChallengeRow(res.challenge);
+    if (res && res.error) { if (btn) { btn.disabled = false; btn.textContent = origText; } showToast("Couldn’t accept. Please try again."); return; }
+    if (!res?.challenge) { challengeTakenBack(challenge); return; }
+    applyChallengeRow(res.challenge);
     saveState();
     showToast("You’re on. Good luck!");
     openChallengeDuel(id);
     render();
   }
+  // They took it back before you answered.
+  function challengeTakenBack(challenge) {
+    dropChallenge(challenge.id);
+    closeChallengeOverlay();
+    showToast(`${challengeOpponentName(challenge)} took this one back`);
+  }
+  function dropChallenge(id) {
+    state.challenges = (state.challenges || []).filter((c) => String(c.id) !== String(id));
+    saveState();
+    render();
+  }
+  // You asked and they haven't answered yet, so you can still take it back.
+  async function cancelChallenge(id, btn) {
+    const challenge = challengeById(id); if (!challenge) return;
+    btn.disabled = true;
+    const res = await Promise.resolve(window.PointwellSignals.cancelChallenge(id)).catch((error) => ({ error }));
+    if (res.gone) {
+      dropChallenge(id);
+      showToast("Request cancelled", { label: "Undo", onClick: () => sendChallenge({ communityId: challenge.communityId, opponentUserId: challenge.opponentUser, metric: challenge.metric, duration: challenge.duration, forfeitOn: !!challenge.forfeit, forfeitText: challenge.forfeit }) });
+      return;
+    }
+    // Nothing was removed: maybe they answered in the meantime.
+    if (!res.error) await loadChallengesFromDb();
+    const now = challengeById(id);
+    if (!res.error && now?.status !== "pending") {
+      saveState();
+      render();
+      showToast(!now ? "That one is already gone" : `${challengeOpponentName(now)} already said ${now.status === "declined" ? "no" : "yes. It’s on"}`);
+      return;
+    }
+    btn.disabled = false;
+    showToast("Couldn’t cancel it. Please try again.");
+  }
   async function declineChallenge(id, btn) {
     if (btn) btn.disabled = true;
     const res = await Promise.resolve(window.PointwellSignals.setChallengeStatus(id, { status: "declined" })).catch(() => ({ error: true }));
-    if (res && res.error) { if (btn) btn.disabled = false; showToast("Couldn't decline — try again"); return; }
-    if (res && res.challenge) applyChallengeRow(res.challenge); else { const c = challengeById(id); if (c) c.status = "declined"; }
+    if (res && res.error) { if (btn) btn.disabled = false; showToast("Couldn’t send that. Please try again."); return; }
+    if (res && res.challenge) applyChallengeRow(res.challenge); else dropChallenge(id);   // nothing came back: they took it back first
     saveState();
     closeChallengeOverlay();
     render();
@@ -18683,6 +18756,7 @@
     const open = find("[data-challenge-open]"); if (open) { event.preventDefault(); const c = challengeById(open.dataset.challengeOpen); if (c) { if (c.status === "pending" && c.iAmOpponent) renderChallengeReceived(c); else openChallengeDuel(c.id); } return; }
     const acc = find("[data-challenge-accept]"); if (acc) { acceptChallenge(acc.dataset.challengeAccept, acc); return; }
     const dec = find("[data-challenge-decline]"); if (dec) { declineChallenge(dec.dataset.challengeDecline, dec); return; }
+    const undo = find("[data-challenge-cancel]"); if (undo) { cancelChallenge(undo.dataset.challengeCancel, undo); return; }
     const log = find("[data-challenge-log]"); if (log) { closeChallengeOverlay(); challengeOpenLog(log.dataset.challengeLog); return; }
     const rem = find("[data-challenge-rematch]"); if (rem) { const c = challengeById(rem.dataset.challengeRematch); closeChallengeOverlay(); if (c) openChallengeSetup(challengeOpponentUser(c), c.communityId); return; }
   }
@@ -18799,7 +18873,7 @@
     return competeState(ids).waiting.map((c) => {
       const name = challengeOpponentName(c), id = escapeHtml(String(c.id));
       return `<div class="cp-card cp-wait"><span class="cp-top">${challengeAvatarHtml(c, challengeOpponentUser(c), "td-face")}<span class="cp-name"><strong>${escapeHtml(c.iAmOpponent ? `${name} challenged you` : `Waiting for ${name}`)}</strong><small>${escapeHtml([ids.length > 1 && challengeCommunity(c)?.name, challengeMetricLabel(c), challengeDuration(c.duration).label].filter(Boolean).join(" · "))}</small></span></span>
-          ${c.iAmOpponent ? `${c.forfeit ? `<span class="cp-note">Loser: ${escapeHtml(c.forfeit)}</span>` : ""}<span class="cp-acts"><button type="button" data-challenge-decline="${id}">No thanks</button><button type="button" class="is-yes" data-challenge-accept="${id}">Accept</button></span>` : ""}</div>`;
+          ${c.iAmOpponent ? `${c.forfeit ? `<span class="cp-note">Loser: ${escapeHtml(c.forfeit)}</span>` : ""}<span class="cp-acts"><button type="button" data-challenge-decline="${id}">No thanks</button><button type="button" class="is-yes" data-challenge-accept="${id}">Accept</button></span>` : `<span class="cp-acts is-one"><button type="button" data-challenge-cancel="${id}">Cancel request</button></span>`}</div>`;
     }).join("");
   }
   function competePastHtml(c, across) {

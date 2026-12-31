@@ -8129,6 +8129,7 @@ button:is(.cp-card, .cp-new, .cp-past):hover { border-color: #3c6555; }
 .cp-note { font-size: .875rem; color: var(--text-soft); }
 .cp-acts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .cp-acts button { min-height: 46px; border: 1px solid #2c443b; border-radius: 23px; background: none; color: var(--text); font: inherit; font-weight: 640; cursor: pointer; }
+.cp-acts.is-one { grid-template-columns: 1fr; }
 .cp-acts .is-yes { border-color: var(--mint); background: var(--mint); color: var(--mint-ink); }
 .cp-past { min-height: 64px; padding: 10px 16px; }
 .cp-past strong { font-size: 1rem; }

@@ -1449,6 +1449,19 @@
     }
   }
 
+  // Take back a one on one I asked for, while it's unanswered (cancel-challenge.sql decides).
+  // `gone` = it was really removed: with RLS a refused delete is no error, just nothing deleted.
+  async function cancelChallenge(challengeId) {
+    var sb = getClient();
+    if (!sb || !UUID_RE.test(String(challengeId))) return { error: { message: "Couldn't cancel that." }, gone: false };
+    try {
+      var res = await sb.from("challenges").delete().eq("id", challengeId).eq("status", "pending").select("id");
+      return { error: res.error || null, gone: !res.error && (res.data || []).length > 0 };
+    } catch (e) {
+      return { error: { message: "Couldn't reach the server." }, gone: false };
+    }
+  }
+
   // Record the app-computed outcome. winnerUserId may be null (draw). Owner-only via RLS.
   async function finalizeChallenge(challengeId, winnerUserId, forfeitNote) {
     return setChallengeStatus(challengeId, {
@@ -2289,6 +2302,7 @@
     createChallenge: createChallenge,
     fetchMyChallenges: fetchMyChallenges,
     setChallengeStatus: setChallengeStatus,
+    cancelChallenge: cancelChallenge,
     finalizeChallenge: finalizeChallenge,
     createContest: createContest,
     fetchMyContests: fetchMyContests,

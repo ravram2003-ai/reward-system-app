@@ -1,7 +1,8 @@
 // Pointwell — "Coach" chat ROUTER Edge Function.
 //
-// Classifies a Coach message as a log / question / chat and, for questions, picks WHICH
-// deterministic data lookup the app should run. It NEVER computes, estimates, or states any
+// Classifies a Coach message as a log / question / post / chat. For questions it picks WHICH
+// deterministic data lookup the app should run; for posts, what goes on it, who should see it and
+// the person's own words. It never posts: the app opens a page and they press the button. It NEVER computes, estimates, or states any
 // number — every figure in an answer is computed in the client from local state. The model's
 // only job here is intent + routing (+ a short friendly reply for plain chat). Modeled on
 // parse-log for auth (../_shared/ai-guard.ts: signed-in people only, within a daily limit),
@@ -11,8 +12,10 @@
 //   POST { text, context?: { communities?: string[], systems?: string[],
 //                            metrics?: string[], rules?: string[] } }
 //   -> 200 {
-//        intent: "log" | "question" | "chat",
+//        intent: "log" | "question" | "post" | "chat",
 //        query?:  { id, metric?, context?, rule?, period? },   // when intent="question"
+//        post?:   { what?, name?, to?, friends?, words?, log? }, // when intent="post"; the app only
+//                                                               // keeps words and log they really wrote
 //        reply?:  string,                                       // when intent="chat"
 //        clarify?: string                                       // ambiguous → one question
 //      }
@@ -29,7 +32,8 @@ const CORS = {
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
-const QUERY_IDS = new Set(["metric_today", "context_score", "rule_progress", "rank", "unlogged", "was_logged", "week_summary", "overview"]);
+const QUERY_IDS = new Set(["metric_today", "context_score", "rule_progress", "rank", "unlogged", "was_logged", "posted", "week_summary", "overview"]);
+const POST_WHATS = new Set(["day", "that", "name", "new"]);
 const METRICS = new Set(["steps", "sleep", "calories", "distance"]);
 
 // Server-side backstop: even if the model mis-classifies, never answer a health/medical/diet
@@ -40,11 +44,12 @@ const MEDICAL_REPLY = "I can only help with your Pointwell tracking — for heal
 const SYSTEM_PROMPT = `You are the ROUTER for Pointwell's "Coach" assistant. Pointwell tracks habits/goals as points. You NEVER compute, estimate, guess, or state ANY number, score, step count, rank, or metric value — the app computes every figure in code from the user's own data. Your ONLY job is to (a) classify the message and (b) for a question, choose which data lookup applies.
 
 Respond with ONLY a single minified JSON object — no prose, no markdown fences:
-{"intent":string,"query":{"id":string,"metric":string,"context":string,"rule":string,"period":string},"reply":string,"clarify":string}
+{"intent":string,"query":{"id":string,"metric":string,"context":string,"rule":string,"period":string},"post":{"what":string,"name":string,"to":string[],"friends":boolean,"words":string,"log":string},"reply":string,"clarify":string}
 
 intent is one of:
 - "log": the user is REPORTING something they did and want it recorded (e.g. "ran 5 miles", "lifted with the boys", "hit my protein", "8000 steps done"). Omit query/reply/clarify.
 - "question": the user is ASKING about their own tracked data (e.g. "how many steps today?", "what's my rank in the boys?", "what's left to log?", "did I hit my reading?"). Set "query".
+- "post": the user is ASKING YOU to post or share something for other people to see (e.g. "put my run up for Dawn Patrol", "ran 5k this morning, show my friends", "let the group see my day"). Set "post". Not when they say NOT to post, and not when they only ask whether they posted.
 - "chat": greetings, thanks, encouragement, or anything that is not a log or a data question. Put a short friendly reply (<200 chars, NO numbers) in "reply". If the message is genuinely AMBIGUOUS between logging and asking, instead set "clarify" to ONE short question (e.g. "Want me to log that, or are you asking how you're doing?").
 
 For intent "question", set query.id to exactly one of:
@@ -54,15 +59,24 @@ For intent "question", set query.id to exactly one of:
 - "rank": the user's rank or gap to the leader in a community ("what's my rank?", "am I winning?", "how far behind am I?"). Set query.context to the community, else "active".
 - "unlogged": what the user still hasn't logged today ("what's left?", "what do I still need to do?").
 - "was_logged": whether a specific thing was already logged today ("did I log my steps?", "have I done reading?"). Set query.rule or query.metric.
+- "posted": whether or what they already posted today ("did I post today?").
 - "week_summary": this week so far ("how was my week?", "how many days did I hit my goal?"). Set query.context if named.
 - "overview": a general "how am I doing today?" with no specific metric/place.
 If a question doesn't fit a specific id, use "overview".
+
+For intent "post", set in "post":
+- "what": "day" (their whole day or all their progress), "that" (the thing they just logged, or that they report in this same message), "name" (one check-in they name; put its name from the CONTEXT rules in "name"), or "new" (just words or a photo, about nothing they track).
+- "to": the communities they name, using the names from CONTEXT (a name that isn't there stays as they wrote it). Empty if they name none.
+- "friends": true only if they say friends, followers, everyone, anyone or their feed.
+- "words": what they want the post to say, copied EXACTLY from their message. Empty if they gave none. NEVER write, fix, shorten or suggest a caption.
+- "log": if this message also reports something they did that should be logged first, that part copied EXACTLY from their message. Otherwise empty.
 
 CONTEXT the user may reference (names only — never read figures into these):
 {{CONTEXT}}
 
 HARD RULES:
-- Output NO numbers, scores, counts, or metric values anywhere (not even in reply/clarify).
+- Output NO numbers, scores, counts, or metric values of your own (not even in reply/clarify). Numbers the user wrote stay as they are inside post.words and post.log.
+- You can't post anything yourself. Never say something was posted.
 - NEVER give medical, diet, weight, or calorie-target advice. If asked for that, set intent "chat" with a reply that you can only help with their Pointwell tracking, not health/medical advice.
 - reply and clarify must be <200 characters, friendly, plain text.`;
 
@@ -98,7 +112,7 @@ function buildContextBlock(ctx: any): string {
 // Validate the model output. The model is never trusted to produce numbers; intent + query.id
 // are clamped to known enums; free text is length-limited.
 function sanitizeResult(parsed: any) {
-  const intent = parsed?.intent === "log" || parsed?.intent === "question" ? parsed.intent : (parsed?.intent === "chat" ? "chat" : "chat");
+  const intent = ["log", "question", "post"].includes(parsed?.intent) ? parsed.intent : "chat";
   const out: Record<string, unknown> = { intent };
   if (intent === "question") {
     const q = parsed?.query || {};
@@ -112,6 +126,16 @@ function sanitizeResult(parsed: any) {
     const period = str(q?.period, 20);
     if (period) query.period = period;
     out.query = query;
+  } else if (intent === "post") {
+    const p = parsed?.post || {};
+    out.post = {
+      what: POST_WHATS.has(String(p?.what)) ? String(p.what) : "",
+      name: str(p?.name, 80),
+      to: (Array.isArray(p?.to) ? p.to : []).map((v: unknown) => str(v, 60)).filter(Boolean).slice(0, 10),
+      friends: p?.friends === true,
+      words: str(p?.words, 1000),
+      log: str(p?.log, 1000),
+    };
   } else if (intent === "chat") {
     const clarify = str(parsed?.clarify, 200);
     const reply = str(parsed?.reply, 200);
@@ -157,7 +181,7 @@ Deno.serve(async (req: Request) => {
       headers: { "x-api-key": apiKey, "anthropic-version": "2023-06-01", "content-type": "application/json" },
       body: JSON.stringify({
         model: MODEL,
-        max_tokens: 300,
+        max_tokens: 700,   // their own words can be a long caption
         system,
         messages: [{ role: "user", content: text }],
       }),

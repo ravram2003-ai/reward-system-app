@@ -231,19 +231,27 @@ repeat them and the app stays consistent.
   ("Don't forget…"). No Edit, and no communities or goals listed. What you pick shows with its amount and an ✕. The main button appears once there is
   something to do and always says what will happen ("Log Workout", "Post to Dawn Patrol", "Post to friends").
   If what you typed fits several check-ins, all are added and you remove the ones you don't want. The old Add Entry page is gone.
-- **Anything you log can become a post:** Post on the toast (your whole day there when it was the last one), or Post your day when you're done.
+- **Anything you log can become a post:** Post on the toast (your whole day there when it was the last one), Post your day when you're done, or tell Coach.
 - **Coach logs only where you say.** Its card has one row per check-in and a chip per place that counts it (all on;
-  tap one off, or say "just <name>" / "everywhere"). Log it and Log & post use the ones left on, nothing else.
-  There is no "log everywhere" switch.
+  tap one off, or say "just <name>" / "everywhere"). It uses the ones left on, nothing else. There is no "log everywhere" switch, and
+  every card has Cancel and **one main button**: "Log it", or "Log and post" when you asked for a post. Don't bring back a second one.
+- **Coach can post when you ask, and never by itself** (`coachPost`). It works out what goes on the post and who you named, and opens the post page
+  filled in; you press the button there. "Post that" is the last thing logged in the chat, and what's logged already is never logged again. Your words go in the box exactly as you
+  said them; Coach never makes any up. Not logged yet: it offers that first. A community where the check-in doesn't count: it says so and doesn't offer it. A timer or watch
+  check-in can be posted once it has counted, never typed in. When it isn't clear, one short question with answers to tap (`coachAsk`).
+- **"Want to post it?"** (`coachLogged`) comes after a log in Coach, once a day (`state.coachPostAsked`) and after a big moment (`bigMoment`, the same ones the tick celebrates), never
+  with its reminders off. One button per community it counted in, then My friends / Anyone, then Not now; tapping one opens the post page with only that on. The rest of the time
+  "Logged…" has a small **Post**.
+- **What you ask for is read in the app first** (`readPostAsk` in `insight.js`, with its phrases in `work/insight-tests.cjs`), so "post my day" works with no AI. The AI (`coach-chat`, intent `post`)
+  only gets what that can't read, and its `words` and `log` count only if you really wrote them (`coachPostRead`).
 - **Coach says where you stand** (`coachRace`): "You're 1 point behind Priya in Dawn Patrol this week. Miles run puts you ahead.", with a button to log it. Once a day
   per person, and off with its other reminders.
 - **Who sees a post:** you pick people, not places. Each community it counts in ("Only its 6 members"), then **My friends** ("Shows in
   their Feed"), which says **Anyone** on a public account, because that's the truth (`feedRow`). It's on your profile too. The button, the ticks
   and the message box say the same: "Post to Dawn Patrol", "Post to friends", "Post to everyone" (`feedWho`), never "Post to feed". With a check-in,
-  the only communities offered are the ones it counts in, and they start on; friends start off. Never offer unrelated communities. Words with
+  the only communities offered are the ones it counts in, and they start on; friends start off. If you told Coach who, only they start on. Never offer unrelated communities. Words with
   no check-in: you pick. From the Feed's box: friends, with what it asked about already on, and **Add progress** puts something else you did on the post: what you logged
-  today, or something new, which is logged when you post. Coach's "Log &
-  post" opens this same page. Photos and words live on the post, never on the check-in: a public community's
+  today, or something new, which is logged when you post. Coach opens this same page. Photos and words live on the post, never on the check-in: a public community's
   check-ins can be read on profiles.
 - **What counts as a post:** Logs live in each community's Activity. A post is a deliberate share with words and/or a photo. Posting
   to a community and to friends makes two linked posts (`shared_from`), each with its own thread (Activity

@@ -7676,8 +7676,11 @@ button.cz-name { cursor: pointer; }
 .coach-row .pc-act > :is(input, input + span) { order: 1; }
 .coach-row .pc-act input { margin-left: 50px; }
 .coach-draft-card.is-done :is(.coach-card-actions, .coach-card-hint, .pc-act > button) { display: none; }
-.coach-draft-card .coach-card-actions button { min-height: 44px; border-radius: 14px; }
+.coach-thread .coach-card-actions button { min-height: 44px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .coach-card-hint { margin: -6px 0 0; font-size: .875rem; color: var(--text-soft); }
+.coach-bubble:has(> .coach-ask) { align-self: stretch; max-width: none; }
+.coach-ask .coach-card-actions { justify-content: flex-start; }
+.coach-ask.is-done .coach-card-actions { display: none; }
 .coach-card-actions .ic { width: 16px; height: 16px; }
 
 /* ── Communities: each one its own little world, rising in its own color ── */

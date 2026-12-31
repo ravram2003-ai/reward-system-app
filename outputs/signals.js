@@ -2114,10 +2114,10 @@
     }
   }
 
-  // Coach chat ROUTER: classify a message as log / question / chat and (for questions) pick
-  // which deterministic data lookup the client should run. The model never returns numbers —
-  // the client computes every figure from local state. Returns { error, intent, query, reply,
-  // clarify } and never throws. `context` carries only NAMES (communities/systems/metrics/
+  // Coach chat ROUTER: classify a message as log / question / post / chat, (for questions) pick
+  // which deterministic data lookup the client should run, and (for posts) say what goes on it and
+  // who sees it. The model never returns numbers — the client computes every figure from local state.
+  // Returns { error, intent, query, post, reply, clarify } and never throws. `context` carries only NAMES (communities/systems/metrics/
   // rules) so the router can resolve params — no figures are sent.
   async function coachChat(text, context) {
     var sb = getClient();
@@ -2134,6 +2134,7 @@
         error: null,
         intent: data.intent || "chat",
         query: data.query || null,
+        post: data.post || null,
         reply: data.reply || "",
         clarify: data.clarify || ""
       };

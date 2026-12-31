@@ -81,4 +81,81 @@ assertEqual(facts.entryCountToday, 2, "facts entry count");
 assertEqual("weeklyAverage" in facts, false, "facts omits missing weeklyAverage");
 assertEqual("streak" in facts, false, "facts omits missing streak");
 
+// 10. "Post it" in someone's own words: what goes on it, who sees it, and only words they wrote.
+const { readPostAsk, asksIfPosted, saysDontPost } = insight;
+const places = [{ id: 1, name: "Dawn Patrol" }, { id: 2, name: "The Finals Study Hall" }, { id: 3, name: "Food and Fitness 🥗" }, { id: 4, name: "Morning reset", mine: true }];
+// "what[:name] | who | words | log", with who = place ids, f = friends, ?x = a name nobody has, * = didn't say
+const read = (text) => {
+  const p = readPostAsk(text, places);
+  if (!p) return null;
+  const who = p.places.map((x) => x.id).concat(p.friends ? "f" : [], p.unknown ? "?" + p.unknown : []).join("+") + (p.to ? "" : "*");
+  return [p.what + (p.name ? ":" + p.name : ""), who, p.words, p.log].join(" | ");
+};
+[
+  ["I ran 5 km, post it", "that | * |  | I ran 5 km"],
+  ["I ran 5 km post it", "that | * |  | I ran 5 km"],
+  ["Ran 5 km and post it to Dawn Patrol", "that | 1 |  | Ran 5 km"],
+  ["ran 5 km. Post it to my friends please!", "that | f |  | ran 5 km"],
+  ["I ran 5 km, post to Dawn Patrol: legs are gone", "that | 1 | legs are gone | I ran 5 km"],
+  ["log 5 km and share it", "that | * |  | log 5 km"],
+  ["Post my workout", "name:workout | * |  | "],
+  ["post my workout to the finals study hall", "name:workout | 2 |  | "],
+  ["Can you post my run from this morning?", "name:run | * |  | "],
+  ["post that", "that | * |  | "],
+  ["ok, post it", "that | * |  | "],
+  ["log it and post it", "that | * |  | "],
+  ["Post my day", "day | * |  | "],
+  ["post today", "day | * |  | "],
+  ["share everything I did today", "day | * |  | "],
+  ["Post my day to Dawn Patrol and my friends", "day | 1+f |  | "],
+  ["post my day: what a week", "day | * | what a week | "],
+  ["Post to Dawn Patrol: legs are gone", " | 1 | legs are gone | "],
+  ["Post to Dawn Patrol, legs are gone", " | 1 | legs are gone | "],
+  ["post to dawn patrol legs are gone", " | 1 | legs are gone | "],
+  ["Post “Legs are gone” to Dawn Patrol", " | 1 | Legs are gone | "],
+  ["post to food and fitness: Meal prep done", " | 3 | Meal prep done | "],
+  ["post it to dawn and finals", "that | 1+2 |  | "],
+  ["Post it to my friends", "that | f |  | "],
+  ["post it to everyone", "that | f |  | "],
+  ["post it everywhere", "that | f* |  | "],
+  ["post it to both", "that | * |  | "],
+  ["post it to the gym crew", "that | ?gym crew |  | "],
+  ["post it to Dawn Patrol and gym crew", "that | 1+?gym crew |  | "],
+  ["post it to Morning reset", "that | 4 |  | "],
+  ["post it saying Best one yet, honestly", "that | * | Best one yet, honestly | "],
+  ["post it with the caption “6:30 club”", "that | * | 6:30 club | "],
+  ["Post: up at 6:30 again", " | * | up at 6:30 again | "],
+  ["post it :)", "that | * |  | "],
+  ["turn my workout into a post", "name:workout | * |  | "],
+  ["make it a post", "that | * |  | "],
+  ["make a post", "new | * |  | "],
+  ["make a post about my run", "name:run | * |  | "],
+  ["post a photo", "new | * |  | "],
+  ["post this run", "name:run | * |  | "],
+  ["post that I ran 5 km to Dawn Patrol", "that | 1 |  | I ran 5 km"],
+  ["Post it to Dawn Patrol. Legs are gone", "that | 1 | Legs are gone | "],
+  ["post my workout, legs are gone", "name:workout | * | legs are gone | "],
+  ["post my workout, reading and cardio", "name:workout, reading and cardio | * |  | "],
+  ["lets post it. thanks!", "that | * |  | "],
+  ["went for a run\npost it", "that | * |  | went for a run"],
+  ["post", " | * |  | "],
+  ["post legs are gone", "name:legs are gone | * |  | "],
+  ["Did I post today?", null],
+  ["should I post it?", null],
+  ["I'll post it later", null],
+  ["don't post it", null],
+  ["I ran 5 km, don’t post it", null],
+  ["I ran 5 km but don't share it", null],
+  ["wrote a blog post", null],
+  ["post-workout stretch", null],
+  ["did a post-workout stretch and post-run shake", null],
+  ["walked to the post office", null],
+  ["share your thoughts on running", null],
+  ["ran 5 km", null]
+].forEach(([text, want]) => assertEqual(read(text), want, `reads "${text}"`));
+assertEqual(asksIfPosted("Did I post today?"), true, "a question about posting");
+assertEqual(asksIfPosted("did i log my post-workout stretch?"), false, "a question about logging");
+assertEqual(asksIfPosted("post my day"), false, "not a question");
+assertEqual(saysDontPost("I ran 5 km, don’t post it"), true, "says not to");
+
 console.log("Insight tests passed");

@@ -307,6 +307,9 @@ you know what's live in production.
   and needs its own line in `use_ai_call` (#34).
   **Deployed 2026-12-29** via MCP (`verify_jwt` ON): parse-log v7, coach-chat v4, food-estimate v5,
   bright-api v13. Verified live: the anon key gets 401 from all four, a signed-in person gets real answers.
+- `supabase functions deploy coach-chat` — reads what you say to Coach: a log, a question, a post or a chat. **Changed 2026-12-31, not deployed
+  yet:** it now knows `post` (what goes on it, who sees it, your own words). Until it is, Coach reads simple requests itself
+  ("post my day", "post that to Dawn Patrol") and only unusual wordings miss.
 - `supabase functions deploy generate-rules` — AI rule generation (onboarding + Build).
   Deployed slug is **`bright-api`** (NOT `generate-rules` — the slug and the folder differ).
   One function serves four additive `mode` branches: *(default)* generate · `refine` ·

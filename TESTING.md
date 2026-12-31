@@ -50,7 +50,16 @@ Do it once at desktop width and once at ~390px (phone).
 - [ ] A done / not done check-in has a round tick: tap fills it, tap again takes it back (toast: Removed …). An amount shows a bar and a "+ amount" button.
 - [ ] "+" → pick a community check-in → type words: "Who sees it?" lists only that community (on), then My friends (off; "Anyone" on a public account); the button names who. A goal offers only friends, and says only you can see the note.
 - [ ] Coach: say something that counts in several places → each is a chip, all on. Tap some off (or type "just <name>", "everywhere") → only the ones left on are logged; none on → can't log. ✕ takes a check-in out.
-- [ ] Coach → Log & post opens the post page with only the communities you left on (on) and friends (off).
+- [ ] Coach's cards (check-ins, a photo, a watch number) have Cancel and one main button, "Log it". There is no standing "Log & post".
+- [ ] Coach: "I ran 5 km" → Log it → "Want to post it?" with the communities it counted in, My friends (Anyone if you're public) and Not now. Tap one → the post page with only that on. Log again the same day → no question unless it was a big moment (you moved up, your list or a community is done, everyone is in), just a small Post. Reload, or switch its reminders off → still no question.
+- [ ] Coach: "I ran 5 km, post it" → the button says "Log and post"; it logs once, then the post page opens. Nothing is posted until you press the button there.
+- [ ] Coach, once it's logged: "post that", "post my workout", "post my day" → the post page with it on, and nothing is logged again.
+- [ ] Coach: "Post to Dawn Patrol: legs are gone" → only Dawn Patrol on, "legs are gone" in the box, nothing else added to your words. "Post it to my friends" → only friends on.
+- [ ] Coach: name something you haven't logged → it offers to log it first. Name a community where it doesn't count → it says so and offers only where it does. Name a goal or a community you don't have → it says so.
+- [ ] Coach: post a timer or watch check-in → fine once it has counted; before that it says so, with nothing to type in.
+- [ ] Coach: "Did I post today?" is answered, not posted. "I ran 5 km, don't post it" → a plain Log it, and no question after.
+- [ ] Send Coach a photo of a workout, change a number, say "post it" → your number is kept, and the photo is on the post.
+- [ ] With AI unavailable, "post my day" and "post that" still work in Coach.
 - [ ] Coach says who you're just behind or ahead of, once a day per person, and never with its reminders off.
 
 ## Edit and post your day

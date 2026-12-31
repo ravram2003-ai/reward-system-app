@@ -3542,8 +3542,10 @@
     clearTimeout(toastTimer); els.toast.classList.remove("show");   // its Post and Undo were about the page you left
     resetPostComposer();
     postComposer.communityIds = options.communityIds || [];
+    postComposer.sees = options.sees || {};
     postComposer.caption = options.caption || "";
     postComposer.photoPath = options.photoPath || "";
+    postComposer.file = options.file || null;
     postComposer.postOnly = !!(options.feed || options.communityIds);
     postComposer.shown = options.shown || [];
     postComposer.had = options.had || postComposer.shown;
@@ -3558,8 +3560,8 @@
       postComposer.sourceDraft = options.draft;
       postComposer.caption = options.draft.text;
       postComposer.file = options.draft.photo?.file || null;
-      if (postComposer.file) postComposer.previewUrl = URL.createObjectURL(postComposer.file);
     }
+    if (postComposer.file) postComposer.previewUrl = URL.createObjectURL(postComposer.file);
     recomputePostComposerTargets();
     state.activeView = "post-composer";
     saveState();
@@ -3993,22 +3995,24 @@
         ${action || (target > 0 && share < 100 ? "" : `<i class="pg-tick" aria-hidden="true">${svgIcon("check", "icon-sm")}</i>`)}</li>`;
   }
 
-  // What you've logged today, once each, however many places count it (`in` = which communities).
-  // With a community's id, only what counts there.
-  function todaysProgress(communityId) {
-    const tiles = buildWorldTiles();
+  // What's been done of these, once each, however many places count it (`in` = which communities).
+  function progressOnce(list) {
     const found = new Map();
-    (communityId ? tiles.filter((t) => t.id === communityId) : everyTile(tiles)).forEach((t) => {
-      const { rules, values } = worldCheckinCounts(t);
-      rules.forEach((rule) => {
-        const amount = numberOrDefault(values[rule.id], 0);
-        if (!(amount > 0)) return;
-        const key = ruleActivityKey(rule), had = found.get(key);
-        const where = (had?.in || []).concat(t.type === "community" ? t.id : []);
-        found.set(key, amount > (had?.amount || 0) ? { key, ...progressItem(rule, amount, rule.dailyTarget), in: where } : { ...had, in: where });
-      });
+    list.forEach(({ rule, value, communityId }) => {
+      if (!(value > 0)) return;
+      const key = ruleActivityKey(rule), had = found.get(key);
+      const where = (had?.in || []).concat(communityId || []);
+      found.set(key, value > (had?.amount || 0) ? { key, ...progressItem(rule, value, rule.dailyTarget), in: where } : { ...had, in: where });
     });
     return Array.from(found.values());
+  }
+  // What you've logged today. With a community's id, only what counts there.
+  function todaysProgress(communityId) {
+    const tiles = buildWorldTiles();
+    return progressOnce((communityId ? tiles.filter((t) => t.id === communityId) : everyTile(tiles)).flatMap((t) => {
+      const { rules, values } = worldCheckinCounts(t);
+      return rules.map((rule) => ({ rule, value: numberOrDefault(values[rule.id], 0), communityId: t.type === "community" && t.id }));
+    }));
   }
   function postableToday(pc) {
     return pc.had.concat(todaysProgress().filter((p) => !pc.had.some((h) => h.key === p.key)));
@@ -4426,6 +4430,7 @@
     const receipt = onTargets.length === 1 ? onTargets[0].name : onTargets.length + " places";
 
     if (delivery.groupPostId || delivery.feedId) {
+      if (coach.asking) coachFinalizeCard(coach.asking.card);   // "Want to post it?" is answered
       await Promise.all([loadCommunityPosts(), loadMyProfilePosts()]);
     }
     const stillHere = state.activeView === "post-composer";
@@ -4534,16 +4539,19 @@
     const out = dayIsOut(ids, had, !communityId), left = ids.filter((id) => !out.in.includes(id));
     return had.length && (left.length || !out.feed) ? { had, ids, out, left } : null;
   }
-  function postDay(communityId) {
+  // `who` = who you asked Coach to post it to: { to: you named someone, places: [ids], friends, words }.
+  function postDay(communityId, who = {}) {
     const d = dayToPost(communityId);
     if (!d) return false;
     const { had, ids, out, left } = d;
+    const off = who.to ? left.filter((id) => !who.places.includes(id)) : [];
     const only = ids.length === 1 && had.every((p) => p.in.length) && worldTileFromKey("community:" + ids[0]);
     // Back to add the other side: start from the words and photo it went out with.
     const was = out.feed ? [myProfilePostItems.find((p) => String(p.entry.id) === out.feed)?.entry] : left.length ? [] : ids.map(myDayIn);
     const same = was[0] && was.every((e) => e.message === was[0].message) ? was[0] : {};
     openPostComposer({ day: { ids, out, card: only ? dayCard(only) : { kind: "statcard", date: getTodayKey() } }, had, shown: out.feed ? had : out.fresh,
-      communityIds: left, feed: ids.length > 0 && !left.length, caption: same.message, photoPath: same.photoPath });
+      communityIds: left, sees: Object.fromEntries(off.map((id) => [id, false])), feed: (ids.length > 0 && !left.length) || (!!who.friends && !out.feed),
+      caption: who.words || same.message, photoPath: same.photoPath });
     return true;
   }
   // The card on a community's day: how much is done, your streak and your place, as they are now.
@@ -5354,6 +5362,19 @@
     if (!d || isNaN(d.getTime())) return "";
     return d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   }
+  // How a community or goal stands for you. Read before and after a log, it says what that changed.
+  function standsNow(t) {
+    const { left } = t.checkins || worldCheckinCounts(t);
+    if (t.type !== "community") return { left };
+    const inToday = communityActivityToday().get(t.id);
+    return { left, group: true, rank: worldMyRank(t.community), people: getCommunityMemberCount(t.community), in: inToday?.size || 0, me: !!inToday?.has("me") };
+  }
+  // The big moments: everyone is in, you moved up, or everything there is done. `spot` = your first
+  // check-in of the day also says where you landed in the group.
+  function bigMoment(was, now) {
+    const spot = now.people > 1 && !was.me ? now.in : 0, done = was.left > 0 && !now.left;
+    return { spot, done, everyone: spot > 0 && spot >= now.people, moved: !!now.rank && was.rank > now.rank, complete: !!now.group && done };
+  }
   // Every quiet log from a tile or the sheet lands here: log through the existing path, then say
   // what changed with an Undo (opts.log: the timer, which counts it its own way). The path already re-renders the grid (rings, counts, segment
   // badges, hero, strip, open sheet all derive from state). Toast priority mirrors the reference:
@@ -5365,10 +5386,8 @@
     if (!world) return;
     const rule = checkinRuleById(world, ruleId);
     holdPlaces();
-    const prevRank = before.type === "community" ? worldMyRank(before.community) : 0;
-    const prevLeft = worldCheckinCounts(before).left;
+    const was = standsNow(before);
     const already = worldsCelebrated[key] === getTodayKey();   // finished earlier today (a ✕ reopened it): no replay
-    const wasIn = before.type === "community" && !!communityActivityToday().get(before.id)?.has("me");
     const listOpen = opts?.also && nextNow.open;
     lastQuietEntry = null;
     todayPop = { id: key + "|" + ruleId, at: Date.now() };
@@ -5389,14 +5408,9 @@
     const amtText = rule.simpleStyle !== "yesNo" && created.amount > 0
       ? " · " + formatMetricPhrase(created.amount, checkinShortUnit(String(rule.unit || "")), "") : "";
     let msg;
-    const rank = after.type === "community" ? worldMyRank(after.community) : 0;
-    // Your first check-in of the day also says where you landed in the group.
-    const people = after.type === "community" ? getCommunityMemberCount(after.community) : 0;
-    const spot = people > 1 && !wasIn ? communityActivityToday().get(after.id)?.size || 0 : 0;
-    const everyone = spot > 0 && spot >= people;
+    const stands = standsNow(after), { rank, people } = stands;
+    const { spot, everyone, moved, complete, done } = bigMoment(was, stands);
     const listDone = listOpen > 0 && !nextUp(everyTile(countedTiles())).open;
-    const moved = after.type === "community" && rank && prevRank && rank < prevRank;
-    const complete = after.type === "community" && prevLeft > 0 && !now.left;
     if (everyone) msg = `That’s everyone in ${after.name} today 🎉`;
     else if (listDone) msg = "That’s your list for today 🎉";
     else if (moved) msg = `↑ You moved to #${rank} in ${after.name}`;
@@ -5417,7 +5431,7 @@
     showToast(msg, { label: "Post", onClick: () => { if (!(listDone || complete) || !postDay(listDone ? "" : after.id)) postLogged(ruleActivityKey(rule), groups, after.id); } },
       { label: "Undo", onClick: () => { worldsUndoEntry(created); rest.forEach((x) => worldsUndoEntry(x, { quiet: true })); } },
       { stay: everyone || listDone || moved || complete ? 8000 : 4500 });
-    const finished = prevLeft > 0 && !now.left && !already;
+    const finished = done && !already;
     if (finished) worldsCelebrated[key] = getTodayKey();
     if (finished || listDone) holdPlaces(1800);   // long enough to enjoy it before anything moves
     if (finished || everyone || listDone) celebrateBurst(document.querySelector(`.view.is-visible [data-td-focus="${cssEscapeAttr(key + "|" + ruleId)}"]`));
@@ -14363,7 +14377,7 @@
 
   // After auto-sync applies something, show the compact "Fitbit synced — added X to today"
   // confirmation (per work/login-recap-autosync.html). It no longer prompts to post — posting is
-  // intent-driven now (the + composer's Share switch / explicit "Log & post").
+  // yours to ask for ("post it"), here or with the + button.
   function coachShowAutoSyncRecap(applied) {
     if (!applied || !applied.length) return;
     applied.forEach((a) => {
@@ -14545,9 +14559,8 @@
     }
     saveState();
     render();
-    if (saved && failed) showToast(`Logged ${saved}, ${failed} skipped`);
-    else if (saved) showToast(`Logged ${plural(saved, "entry")}`);
-    else showToast("Nothing to log");
+    // Coach says what was logged, so only speak up here when something wasn't.
+    if (failed) showToast(saved ? `Logged ${saved}, ${failed} skipped` : "Nothing to log");
   }
 
   // ── "Snap a photo" → AI estimate → editable draft rows ────────────────────────
@@ -14610,8 +14623,10 @@
     panelOpen: false,   // pop-out panel visibility
     draft: null,        // [row, …] waiting for your OK, see coachDraftRows
     draftCardEl: null,  // the live confirm card element (re-rendered in place)
-    post: null,         // composer awaiting post: { kind:'personal'|'community', name, alreadyLogged, amount, caption, file, previewUrl } (+ system/rule for personal, contextId/ruleId for community)
-    estimate: null,     // { calories, protein, carbs, fat, items, note, file, previewUrl }
+    post: null,         // you asked to post what's on that card: who and which words (see readPostAsk), or false = you said not to
+    estimate: null,     // { calories, protein, carbs, fat, items, note, file, previewUrl, post }
+    logs: [],           // what was logged in this chat: { logged, photo, day }. "Post that" is the last one
+    asking: null,       // the question on screen: { card, choices, yes }
     posted: {},         // nudge keys already dropped into the thread (post-once)
     cardPending: false, // a card is waiting in the thread (badge until opened)
   };
@@ -14660,7 +14675,7 @@
   function coachGreet() {
     if (coach.greeted) return;
     coach.greeted = true;
-    coachSay(`<p>Hey ${escapeHtml(coachFirstName())} 👋 Tell me what you did — like <em>“ran 5 miles”</em> or <em>“lifted with the boys”</em> — and I'll match it to the right check-in. You confirm before anything is logged. Tap 📷 to log a meal or workout from a photo.</p>`);
+    coachSay(`<p>Hey ${escapeHtml(coachFirstName())} 👋 Tell me what you did, like <em>“ran 5 miles”</em>, and I’ll match it to the right check-in. Add <em>“post it”</em> and I’ll set up the post too. Nothing is logged or posted until you say so. Tap 📷 to log a meal or workout from a photo.</p>`);
   }
 
   // Graceful fallback: when the user opens Coach and there's genuinely nothing to surface (no
@@ -15208,7 +15223,6 @@
         <div class="coach-nudge-sub">Worth ${escapeHtml(pts)} pts</div>
         <div class="coach-card-actions">
           <button type="button" class="ghost-button small" data-coach-devdismiss="${tok}">Dismiss</button>
-          <button type="button" class="secondary-button small" data-coach-devpost="${tok}">Log &amp; post 📷</button>
           <button type="button" class="primary-button small" data-coach-devlog="${tok}">Log it</button>
         </div>
       </div>`);
@@ -15242,11 +15256,12 @@
   }
 
   // "Log it" on a device nudge → apply its increment to every rule it maps to (reuses the
-  // catch-up fan-out + incremental model), then offer to post.
-  function coachDeviceLog(source, metric, cardEl, opts = {}) {
+  // catch-up fan-out + incremental model). `post` = you asked to post it too.
+  function coachDeviceLog(source, metric, cardEl, post) {
     coachLearnRecord("device", "acted");
     const d = coachDeviceByKey(source, metric);
     if (!d) { coachFinalizeCard(cardEl); return; }
+    const was = coachStands();
     const touched = new Set();
     const logged = [];
     (d.targets || []).forEach((target) => {
@@ -15260,8 +15275,7 @@
     saveState();
     render();
     coachFinalizeCard(cardEl);
-    coachSay(`<p>✅ Logged +${escapeHtml(formatMetricPhrase(inc, unit, label.toLowerCase()))}.</p>`);
-    if (opts.post) coachOpenPost(logged); // explicit "Log & post" only; a quiet log never offers a post
+    coachLogged(logged, { was, post, said: `<p>✅ Logged +${escapeHtml(formatMetricPhrase(inc, unit, label.toLowerCase()))}.</p>` });
   }
 
   function coachDeviceDismiss(source, metric, cardEl) {
@@ -15304,7 +15318,7 @@
     saveState();
     render();
     coachFinalizeCard(cardEl);
-    coachSay(`<p>✅ Now tracking <strong>${escapeHtml(label)}</strong> from ${escapeHtml(srcLabel)} — logged ${escapeHtml(formatMetricPhrase(cur, unit, ""))} today. Change it anytime from the goal's Edit check-ins.</p>`);
+    coachLogged([target], { quiet: true, said: `<p>✅ Now tracking <strong>${escapeHtml(label)}</strong> from ${escapeHtml(srcLabel)} — logged ${escapeHtml(formatMetricPhrase(cur, unit, ""))} today. Change it anytime from the goal's Edit check-ins.</p>` });
   }
 
   function coachTrackDismiss(source, metric, cardEl) {
@@ -15396,7 +15410,7 @@
     saveState();
     render();
     coachFinalizeCard(cardEl);
-    coachSay(`<p>✅ Connected <strong>${escapeHtml(label)}</strong> to ${escapeHtml(srcLabel)} — logged ${escapeHtml(formatMetricPhrase(cur, unit, ml))} today. Future syncs add only what's new.</p>`);
+    coachLogged([target], { quiet: true, said: `<p>✅ Connected <strong>${escapeHtml(label)}</strong> to ${escapeHtml(srcLabel)} — logged ${escapeHtml(formatMetricPhrase(cur, unit, ml))} today. Future syncs add only what's new.</p>` });
   }
 
   function coachConnectDismiss(source, metric, cardEl) {
@@ -15522,11 +15536,15 @@
     if (!text || coach.busy) return;
     els.coachInput.value = "";
     coachUserText(text);
+    if (coachReplied(text)) return;
+    // "Post my day" is read right here, so it works with no AI. What isn't clear goes on to the AI below.
+    const ask = window.PointwellInsight.readPostAsk(text, coachNames());
+    if (ask && coachPost(ask)) return;
     // "Everywhere" or "just the boys" while a card is open means its places, not something new to log.
     if (coach.draft && coachPlacesReply(text)) return;
-    // Classify intent first (log / question / chat) — questions are answered from local
+    // Classify intent first (log / question / post / chat) — questions are answered from local
     // state, not logged. Logs flow to the existing parse → confirm card.
-    coachClassifyAndRoute(text);
+    coachClassifyAndRoute(text, ask);
   }
 
   function coachTextWantsAll(text) {
@@ -15585,7 +15603,9 @@
     };
   }
 
-  function coachClassifyAndRoute(text) {
+  function coachClassifyAndRoute(text, ask) {
+    const dont = window.PointwellInsight.saysDontPost(text) ? false : null;   // "I ran 5 km, don't post it"
+    if (window.PointwellInsight.asksIfPosted(text)) { coachAnswer({ id: "posted" }, text); return; }
     // Device-data questions are answered deterministically from LOCAL state — the edge router has
     // no view of the live device metrics, so "what's my fitbit data / steps" stays accurate.
     if (coachLooksLikeQuestion(text) && coachLooksLikeDeviceQuery(text)) {
@@ -15594,25 +15614,31 @@
       return;
     }
     if (!signalsReady() || !window.PointwellSignals || typeof window.PointwellSignals.coachChat !== "function") {
-      coachFallbackRoute(text, false); // signed out / no router → keyword fallback keeps working
+      coachFallbackRoute(text, false, ask); // signed out / no router → keyword fallback keeps working
       return;
     }
     coach.busy = true;
     const thinking = coachSay(`<p class="coach-thinking">One sec…</p>`);
     Promise.resolve(window.PointwellSignals.coachChat(text, coachContextPayload())).then((res) => {
       coach.busy = false;
-      if (res.error) { if (thinking) thinking.remove(); coachFallbackRoute(text, true); return; }
+      if (res.error) { if (thinking) thinking.remove(); coachFallbackRoute(text, true, ask); return; }
       if (res.intent === "question") { if (thinking) thinking.remove(); coachAnswer(res.query || { id: "overview" }, text); return; }
-      if (res.intent === "chat") {
+      // An older coach-chat doesn't know "post" and calls it chat, so go by what was read here.
+      if (dont === null && (res.intent === "post" || (ask && res.intent === "chat"))) {
         if (thinking) thinking.remove();
-        coachSayText(res.clarify || res.reply || "I'm here — tell me what you did, or ask how today's going.");
+        coachPost(res.intent === "post" ? coachPostRead(res.post || {}, text) : ask, true);
+        return;
+      }
+      if (res.intent === "chat" || res.intent === "post") {
+        if (thinking) thinking.remove();
+        coachSayText(res.intent === "post" ? "Okay. Nothing is posted unless you press the button." :res.clarify || res.reply || "I'm here — tell me what you did, or ask how today's going.");
         return;
       }
       // intent "log" (default): let coachRunParse render its own "Reading that…" first, THEN
       // drop the "One sec…" bubble so there's no flicker/gap between the two.
-      coachRunParse(text);
+      coachRunParse(text, dont, ask);
       if (thinking) thinking.remove();
-    }).catch(() => { if (thinking) thinking.remove(); coach.busy = false; coachFallbackRoute(text, true); });
+    }).catch(() => { if (thinking) thinking.remove(); coach.busy = false; coachFallbackRoute(text, true, ask); });
   }
 
   // Degradation: without the router, a simple keyword classifier still answers data
@@ -15642,7 +15668,8 @@
     return { id: "overview" };
   }
 
-  function coachFallbackRoute(text, fromError) {
+  function coachFallbackRoute(text, fromError, ask) {
+    if (ask && coachPost(ask, true)) return;
     const q = coachKeywordQuery(text);
     if (q) {
       if (fromError) coachSayText("(Offline — answering from your saved data.)");
@@ -15653,7 +15680,7 @@
       coachSayText("I can't reach the AI right now, but I can still tell you about your steps, points, rank, or what's left to log — try one of those.");
       return;
     }
-    coachRunParse(text); // looks like a log → existing parse flow (has its own offline guard)
+    coachRunParse(text, window.PointwellInsight.saysDontPost(text) ? false : null); // looks like a log → existing parse flow (has its own offline guard)
   }
 
   // ── Answer dispatcher: maps a query id → a deterministic helper. ─────────────
@@ -15669,6 +15696,7 @@
       else if (id === "rank") res = coachAnsRank(query.context);
       else if (id === "unlogged") res = coachAnsUnlogged();
       else if (id === "was_logged") res = coachAnsWasLogged(query.rule || query.metric);
+      else if (id === "posted") res = coachAnsPosted();
       else if (id === "week_summary") res = coachAnsWeekSummary(query.context);
       else res = coachAnsOverview();
     } catch (e) { res = { html: "<p>I hit a snag pulling that up — try again in a sec.</p>" }; }
@@ -15923,6 +15951,15 @@
     return { html: `<p>${logged ? `Yes — <strong>${escapeHtml(found.rule.label)}</strong> is logged for today ✓` : `Not yet — <strong>${escapeHtml(found.rule.label)}</strong> isn't logged today`} (${escapeHtml(found.contextName)}).</p>`, chip: chip };
   }
 
+  // "Did I post today?" Who has something from you today, and a way to post if nobody does.
+  function coachAnsPosted() {
+    const mine = (it) => it.entry.userId === "me" && it.when && localDateKey(new Date(it.when)) === getTodayKey();
+    const who = state.communities.filter((c) => (communityPostsByCommunity[c.id] || []).some(mine) || myDayIn(c.id)?.message || myDayIn(c.id)?.photoPath).map((c) => c.name || "Community")
+      .concat(myProfilePostItems.some(mine) ? isPrivateAccount() ? "your friends" : "your profile" : []);
+    if (who.length) return { html: `<p>Yes. Today you posted to ${escapeHtml(someOf(who, 5))}.</p>` };
+    return { html: `<p>Not yet today.</p>`, chip: dayToPost() ? `<div class="coach-card-actions"><button type="button" class="secondary-button small coach-chip" data-coach-answer-action="postday">Post your day</button></div>` : "" };
+  }
+
   function coachAnsWeekSummary(contextName) {
     const ctx = coachResolveContext(contextName) || coachDefaultContext();
     if (!ctx) return { html: `<p>Create a goal or join a community first and I'll sum up your week.</p>` };
@@ -15965,16 +16002,22 @@
   // Action chips on answer bubbles → run the REAL (confirm-gated) flow, never auto-log.
   function coachAnswerAction(action) {
     if (action === "catchup") { coachBehindCatchUp(null, { proactive: false }); return; }
+    if (action === "postday") { coachPostDay(ANY_POST); return; }
     if (action.indexOf("log:") === 0) {
       const parts = action.slice(4).split("|");
       const resolved = resolveQuickLogRule(parts[0], parts[1], parts[2]);
       if (!resolved) { coachSayText("That check-in isn't there anymore."); return; }
-      const isYesNo = resolved.rule.simpleStyle === "yesNo";
-      coachStartDraft([{ contextType: parts[0], contextId: parts[1], ruleId: parts[2], isYesNo: isYesNo, amount: isYesNo ? 1 : suggestedEntryAmount(resolved.rule) }]);
+      coachStartDraft([coachEntry({ contextType: parts[0], contextId: parts[1], ruleId: parts[2], rule: resolved.rule })]);
     }
   }
+  function coachEntry({ contextType, contextId, ruleId, rule }, amount) {
+    const isYesNo = rule.simpleStyle === "yesNo";
+    return { contextType, contextId, ruleId, isYesNo, amount: isYesNo ? 1 : amount || suggestedEntryAmount(rule) };
+  }
 
-  function coachRunParse(text) {
+  // `post` = you asked to post it too (or false: you said not to). `ask` = what was read as "post …" but
+  // isn't clear: if there's nothing to log in it, it's words for a post.
+  function coachRunParse(text, post = null, ask = null) {
     if (!signalsReady() || !window.PointwellSignals || typeof window.PointwellSignals.parseLog !== "function") {
       coachSayText("Sign in to use Coach — then I can match what you tell me to your check-ins.");
       return;
@@ -15988,10 +16031,19 @@
       if (res.error) { coachSayText((res.error && res.error.message) || "Coach is unavailable right now."); return; }
       const entries = parsedLogEntries(res);
       if (!entries.length) {
-        coachSayText("I couldn't match that to a check-in. Try naming it, like “8000 steps” or “30 min lifting”.");
+        if (ask && coachPost(ask, true)) return;
+        // The timer and the watch ones aren't in what can be matched, so say why.
+        const about = aboutWords(text), proof = coachCheckins().find((c) => checkinProof(c.rule) && sameThing(aboutWords(c.rule.label), about));
+        coachSayText(proof ? `${checkinName(proof.rule)} can’t be typed in. ${proofNote(checkinProof(proof.rule))}.${post ? " Once it has counted, you can post it." : ""}`
+          : "I couldn't match that to a check-in. Try naming it, like “8000 steps” or “30 min lifting”.");
         return;
       }
-      coachStartDraft(entries, "", coachTextWantsAll(text));
+      // It's in for today already, so there's nothing to log twice: on to the post.
+      if (post && entries.every((e) => (e.isYesNo || post.told) && coachRuleValueToday({ id: e.ruleId }, e.contextType, e.contextId) > 0)) {
+        if (post.what === "day") coachPostDay(post); else coachPostLogged({ logged: entries }, post);
+        return;
+      }
+      coachStartDraft(entries, "", coachTextWantsAll(text), post);
     }).catch(() => {
       if (thinking) thinking.remove();
       coachSayText("That didn't go through — try again.");
@@ -16019,12 +16071,14 @@
     all.forEach((row) => { row.places = row.places.filter((p) => p.on || !all.some((r) => r !== row && r.places.some((x) => x.on && same(x, p)))); });
     return all;
   }
-  function coachStartDraft(entries, intro, everywhere) {
+  function coachStartDraft(entries, intro, everywhere, post = null) {
     const rows = coachDraftRows(entries, everywhere);
     if (!rows.length) { coachSayText("Nothing to log there. Check-ins with a timer or a watch count by themselves."); return; }
     coach.draft = rows;
     coach.draftCardEl = null;
-    if (intro) coachSayText(intro);
+    coach.post = post;
+    const say = [intro, post && coachDraftPosts(post)].filter(Boolean).join(" ");
+    if (say) coachSayText(say);
     coachRenderDraftCard();
   }
 
@@ -16042,14 +16096,14 @@
   }
   function coachDraftCardHtml() {
     const off = coachDraftPicked().length ? "" : " disabled";
+    const hint = [coach.draft.some((row) => row.places.length > 1) && "Tap where it should count.", coach.post && "You see the post before anyone else does."].filter(Boolean).join(" ");
     return `
       <p class="coach-card-title">Here’s what I’ll log</p>
-      ${coach.draft.some((row) => row.places.length > 1) ? `<p class="coach-card-hint">Tap where it should count.</p>` : ""}
+      ${hint ? `<p class="coach-card-hint">${hint}</p>` : ""}
       ${coach.draft.map((row) => `<div class="coach-row" data-coach-row="${row._id}">${renderActivityRow(row, "coach")}<div class="pc-auds" role="group" aria-label="Where ${escapeHtml(row.label)} counts">${coachDraftPlaces(row)}</div></div>`).join("")}
       <div class="coach-card-actions">
         <button type="button" class="ghost-button small" data-coach-cancel>Cancel</button>
-        <button type="button" class="secondary-button small" data-coach-log-post${off}>${svgIcon("camera", "icon-sm")}Log &amp; post</button>
-        <button type="button" class="primary-button small" data-coach-log${off}>Log it</button>
+        <button type="button" class="primary-button small" data-coach-log${off}>${coach.post ? "Log and post" : "Log it"}</button>
       </div>`;
   }
   // A new amount or another place: only the places and the buttons redraw, so the number keeps its cursor.
@@ -16059,8 +16113,7 @@
     const at = document.activeElement?.dataset.coachPlace;
     box.innerHTML = coachDraftPlaces(row);
     if (at) box.querySelector(`[data-coach-place="${cssEscapeAttr(at)}"]`)?.focus({ preventScroll: true });
-    const none = !coachDraftPicked().length;
-    coach.draftCardEl.querySelectorAll("[data-coach-log], [data-coach-log-post]").forEach((button) => { button.disabled = none; });
+    coach.draftCardEl.querySelector("[data-coach-log]").disabled = !coachDraftPicked().length;
   }
 
   // Render (or re-render in place) the live confirm card so edits don't spawn new bubbles.
@@ -16087,15 +16140,15 @@
     });
   }
 
-  function coachConfirmLog(wantPost) {
-    const logged = coachDraftPicked();
+  function coachConfirmLog() {
+    const logged = coachDraftPicked(), post = coach.post;
     if (!logged.length) return;
+    const was = coachStands();
     confirmQuickLog(logged);   // the same save as everywhere else
     coachFinalizeDraftCard();
     coach.draft = null;
     coach.draftCardEl = null;
-    coachSay(`<p>✅ Logged ${escapeHtml(coachLoggedSummary(logged))}.</p>`);
-    if (wantPost) coachOpenPost(logged); // only when you ask for it
+    coachLogged(logged, { was, post });
   }
 
   function coachFinalizeDraftCard() {
@@ -16127,15 +16180,219 @@
     coachSayText("No problem — nothing logged.");
   }
 
-  // ── Turning a log into a post ────────────────────────────────────────────────
-  // The post page does it, so one rule holds everywhere: a post goes to the communities the
-  // check-in counted in, the Feed, or both. The log is already saved; this never adds an amount.
-  function coachOpenPost(logged, caption) {
+  // ── From a chat to a post ────────────────────────────────────────────────────
+  /* Coach never posts. It works out what you want on the post and who you named, opens the post page with
+     that filled in, and you press the button there. What's on it is logged already, so nothing counts
+     twice. `p` is what you asked for: see readPostAsk in insight.js. */
+  const ANY_POST = { log: "", what: "", name: "", said: "", to: false, places: [], friends: false, unknown: "", words: "" };
+
+  // Everything Coach knows by name: your communities, and your goals (which nobody else can see).
+  function coachNames() {
+    return state.communities.map((c) => ({ id: c.id, name: c.name || "Community" })).concat(state.systems.map((s) => ({ id: s.id, name: s.title || "Goal", goal: true })));
+  }
+  // The AI's reading of a message. Its words count only if you wrote them.
+  function coachPostRead(post, text) {
+    const flat = (s) => String(s || "").toLowerCase().replace(/[‘’]/g, "'").replace(/[“”]/g, '"').trim();
+    const own = (s) => { const at = flat(s) ? flat(text).indexOf(flat(s)) : -1; return at < 0 ? "" : text.trim().substr(at, flat(s).length); };
+    const who = window.PointwellInsight.readPeople([].concat(post.to || []).join(" and "), coachNames()), log = own(post.log);
+    const what = log && post.what !== "day" ? "that" : ["day", "that", "new"].includes(post.what) || post.name ? post.what : "";
+    return { ...ANY_POST, ...who, log, what, name: String(post.name || ""), mine: true, words: own(post.words), friends: who.friends || !!post.friends, to: who.to || !!post.friends };
+  }
+  // Every check-in you have, hidden ones too, with what's in for it today.
+  function coachCheckins() {
+    const list = (contextType, contextId, sys, values) => (sys.rules || []).map(scoring.normalizeRule).filter(isCheckin)
+      .map((rule) => ({ contextType, contextId, ruleId: rule.id, rule, value: numberOrDefault(values[rule.id], 0), communityId: contextType === "community" && contextId }));
+    return state.communities.flatMap((c) => list("community", c.id, normalizeSystem(c.system || { rules: [] }), communityValuesForMember(c.id, "me", getTodayKey()) || {}))
+      .concat(state.systems.map(normalizeSystem).flatMap((s) => list("personal", s.id, s, todayValuesForSystem(s) || {})));
+  }
+  function coachShown(log) {
+    return log.shown || progressOnce(coachCheckins().filter((c) => log.logged.some((l) => l.contextId === c.contextId && l.ruleId === c.ruleId)));
+  }
+  // "Post that": the last thing logged in this chat, if it's still there.
+  function coachLast() {
+    const log = coach.logs[coach.logs.length - 1];
+    return log?.day === getTodayKey() && coachShown(log).length ? log : null;
+  }
+
+  // One short question, with answers to tap or type.
+  function coachAsk(say, choices, yes) {
+    if (coach.asking) coachFinalizeCard(coach.asking.card);
+    const bubble = coachSay(`<div class="coach-card coach-ask is-active"><p class="coach-card-title">${escapeHtml(say)}</p>
+        <div class="coach-card-actions">${choices.map((c, i) => `<button type="button" class="secondary-button small" data-coach-choice="${i}">${escapeHtml(c.label)}</button>`).join("")}<button type="button" class="ghost-button small" data-coach-choice>Not now</button></div>
+      </div>`);
+    coach.asking = { card: bubble.querySelector(".coach-ask"), choices, yes };
+    return true;
+  }
+  // The communities in `ids`, and your friends (or anyone). Tapping one opens the post with only that chosen.
+  function coachAskWho(say, ids, go, yes) {
+    const only = (places, friends) => () => go({ to: true, unknown: "", places, friends });
+    return coachAsk(say, state.communities.filter((c) => ids.includes(c.id)).map((c) => ({ label: c.name || "Community", go: only([c], false) }))
+      .concat({ label: isPrivateAccount() ? "My friends" : "Anyone", also: "friends everyone anyone", go: only([], true) }), yes);
+  }
+  // "Yes", "no", "dawn patrol" or "my friends", typed while a question is on screen.
+  function coachReplied(text) {
+    const q = coach.asking, plain = (s) => ` ${s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
+    if (!q?.card.classList.contains("is-active")) return false;
+    const t = plain(text).replace(/^ (?:(?:just|only|to|the|my|with) )+/, " ");
+    if (/^ (?:no|nope|nah|not now|no thanks|later|skip) $/.test(t)) { coachFinalizeCard(q.card); coachSayText("Okay."); return true; }
+    if (q.yes && /^ (?:yes|yeah|yep|yup|sure|ok|okay|please|yes please) $/.test(t)) { q.yes(); return true; }
+    const hit = t.length > 4 && q.choices.find((c) => plain(`${c.label} ${c.also || ""}`).includes(t));
+    if (hit) hit.go();
+    return !!hit;
+  }
+
+  /* Everything logged here ends the same way: what it was, then a way to post it. If you asked for that,
+     the post opens. If not, Coach asks, once a day and after a big moment, never with its reminders off.
+     The rest of the time there's a small Post button. */
+  function coachLogged(logged, { was, post, photo, said, quiet } = {}) {
+    const log = { logged, photo, day: getTodayKey() }, id = coach.logs.push(log) - 1, shown = coachShown(log);
+    const line = said || `<p>✅ Logged ${escapeHtml(coachLoggedSummary(logged))}.</p>`;
+    if (coach.asking) coachFinalizeCard(coach.asking.card);   // a "yes" from here on isn't about the one before
+    if (!shown.length) { coachSay(line); return; }
+    if (post) {
+      coachSay(line);
+      if (post.what === "day") coachPostDay(post); else coachPostLogged(log, post);
+      return;
+    }
+    const big = was ? coachBigMoment(was) : "";
+    if (quiet || post === false || coachLearning().proactiveOff || (!big && state.coachPostAsked === log.day)) {
+      coachSay(`<div class="coach-answer">${line}<div class="coach-card-actions"><button type="button" class="secondary-button small coach-chip" data-coach-post="${id}">Post</button></div></div>`);
+      return;
+    }
+    state.coachPostAsked = log.day;
+    saveState();
+    coachSay(line);
+    coachAskWho(`${big} Want to post it?`.trim(), shown.flatMap((x) => x.in), (who) => coachPostLogged(log, { ...ANY_POST, ...who }), () => coachPostLogged(log, ANY_POST));
+  }
+  // Where you stand everywhere, read before a log, and the biggest thing it changed. The same moments
+  // the tick on a check-in celebrates.
+  function coachStands() {
+    const tiles = countedTiles();
+    return { open: nextUp(everyTile(tiles)).open, at: tiles.map((t) => ({ t, key: worldTileKey(t), ...standsNow(t) })) };
+  }
+  function coachBigMoment(was) {
+    const now = coachStands(), each = now.at.map((n) => ({ name: n.t.name, rank: n.rank, ...bigMoment(was.at.find((w) => w.key === n.key) || {}, n) }));
+    const all = each.find((x) => x.everyone), up = each.find((x) => x.moved), done = each.find((x) => x.complete);
+    return all ? `That’s everyone in ${all.name} today.` : was.open && !now.open ? "That’s your list for today." : up ? `You’re number ${up.rank} in ${up.name} now.` : done ? `${done.name} is done for today.` : "";
+  }
+
+  // False when it isn't clear what was meant. `last` = nobody else is going to work it out, so do your best.
+  function coachPost(p, last) {
+    if (p.log) { coachRunParse(p.log, p); return true; }
+    if (p.what === "day") return coachPostDay(p);
+    if (p.what === "name") return coachPostNamed(p, last);
+    if (p.what !== "new" && coachCardPosts(p)) return true;
+    const log = p.what !== "new" && coachLast();
+    if (p.what === "that" || (!p.what && !p.to && !p.words)) return log ? coachPostLogged(log, p) : coachPostWhich(p);
+    if (!p.to && !p.words) { closeCoachPanel(); openPostComposer(); return true; }   // "make a post"
+    return coachPostWords(p, log);
+  }
+  // A card is waiting for your OK, so "it" is what's on that card: log it, then post it.
+  function coachCardPosts(p) {
+    const live = (card) => !!card?.isConnected && card.classList.contains("is-active"), est = coach.estimate;
+    const above = (button) => { button.textContent = "Log and post"; coachSayText("It isn’t logged yet. Tap Log and post above, and the post opens for you to check."); return true; };
+    if (coach.draft && live(coach.draftCardEl)) {
+      const had = coach.post || ANY_POST;   // "post it to Dawn Patrol", then "and to my friends"
+      coachDraftAgain(coachDraftPosts({ ...p, to: p.to || had.to, places: [...new Set(had.places.concat(p.places))], friends: p.friends || had.friends, words: p.words || had.words }) || "Okay. Once it’s logged, the post opens for you to check.");
+      return true;
+    }
+    if (est && live(est.cardEl)) {
+      if (est.kind === "other") return coachPostWords(p, null, est.file);   // nothing to log in that photo, but it can be posted
+      est.post = p;
+      return above(est.cardEl.querySelector("[data-coach-est-log]"));   // the same card: you may have changed its numbers
+    }
+    const device = !coachLast() && Array.from(els.coachThread.querySelectorAll(".is-active [data-coach-devlog]")).pop();
+    if (!device) return false;
+    coach.devicePost = p;
+    device.dataset.post = "1";
+    return above(device);
+  }
+  // Who you named has to be a place on the card. Says so when it isn't.
+  function coachDraftPosts(p) {
+    const here = coach.draft.flatMap((row) => row.places), named = p.places.filter((x) => !x.goal), out = named.filter((x) => !here.some((q) => q.contextId === x.id));
+    here.forEach((q) => { if (named.some((x) => x.id === q.contextId)) q.on = true; });
+    coach.post = { ...p, unknown: "", places: named.filter((x) => !out.includes(x)) };
+    return [coachNotThere(p), out.length && coachNotCounted(coach.draft, out)].filter(Boolean).join(" ");
+  }
+  function coachNotCounted(items, places) {
+    return `${someOf(items.map((x) => checkinName(x)))} ${items.length > 1 ? "don’t" : "doesn’t"} count in ${someOf(places.map((x) => x.name))}, so it can’t go there.`;
+  }
+  function coachNotThere(p) {
+    const goal = p.places.find((x) => x.goal);
+    return p.unknown ? `I don’t see a community called “${p.unknown}”.` : goal ? `${goal.name} is a goal, so only you can see it.` : "";
+  }
+
+  // The post page, with only who you named on, or everywhere it counted.
+  function coachOpenPost(shown, p, photo) {
+    const counted = [...new Set(shown.flatMap((x) => x.in))], named = p.places.map((x) => x.id);
     closeCoachPanel();
-    openPostComposer({
-      caption: caption || "",
-      communityIds: [...new Set(logged.filter((l) => l.contextType === "community").map((l) => l.contextId))]
-    });
+    openPostComposer({ shown, file: photo, caption: p.words.slice(0, POST_CAPTION_MAX), feed: p.friends, communityIds: !p.to ? counted : shown.length ? named.filter((id) => counted.includes(id)) : named });
+    return true;
+  }
+  // It's logged: open the post, unless you named somewhere it isn't.
+  function coachPostLogged(log, p) {
+    const shown = coachShown(log), lack = coachNotThere(p);
+    if (!shown.length || (log.day && log.day !== getTodayKey())) { coachSayText(shown.length ? "That was another day, so it can’t go on a new post." : "That isn’t logged anymore."); return true; }
+    const named = p.places.filter((x) => !x.goal), off = named.filter((x) => !shown.some((s) => s.in.includes(x.id)));
+    if (!lack && !off.length) return coachOpenPost(named.length && !p.friends ? shown.filter((s) => named.some((x) => s.in.includes(x.id))) : shown, p, log.photo);
+    // The same check-in is there too, just not in for today in that one.
+    const there = coachCheckins().filter((c) => off.some((x) => x.id === c.contextId) && shown.some((s) => s.key === ruleActivityKey(c.rule)));
+    if (!lack && there.length) return coachPostFirst(there, p, off[0].name, shown);
+    return coachAskWho(`${lack || coachNotCounted(shown, off)} Who should see it?`, shown.flatMap((s) => s.in), (who) => coachOpenPost(shown, { ...p, ...who }, log.photo));
+  }
+  // Not logged yet: offer that first. One with a timer or a watch can't be typed in.
+  function coachPostFirst(items, p, place, shown = []) {
+    const name = checkinName(items[0].rule), open = items.filter((c) => !checkinProof(c.rule)), where = place ? ` in ${place}` : "";
+    if (!open.length) { coachSayText(`${name} hasn’t counted${where} yet today. ${proofNote(checkinProof(items[0].rule))}. Once it has counted, you can post it.`); return true; }
+    coachStartDraft(open.map((c) => coachEntry(c, shown.find((s) => s.key === ruleActivityKey(c.rule))?.amount)), `${name} isn’t logged${where} yet today. Log it first, then post it.`, false, p);
+    return true;
+  }
+  // "My workout": the one you've done today if there is one, else one you could log.
+  function coachPostNamed(p, last) {
+    const all = coachCheckins(), many = p.name.split(/\s*(?:,|&|\+|\band\b)\s*/i).map((n) => n.replace(/^(?:my|the)\s+/i, "")).filter(Boolean);
+    const called = (name) => {
+      const n = normPostLabel(name), words = aboutWords(name), label = (c) => normPostLabel(checkinName(c.rule));
+      // Without "my" it has to be its exact name: "post legs are gone" is something to say, not Leg day.
+      const ways = [(c) => label(c) === n, (c) => p.mine && ` ${label(c)} `.includes(` ${n} `), (c) => p.mine && sameThing(words, aboutWords(c.rule.label))].map((is) => all.filter(is));
+      return ways.find((way) => way.some((c) => c.value > 0)) || ways.find((way) => way.length) || [];
+    };
+    let hits = called(p.name), several = false;
+    if (many.length > 1 && many.every((n) => called(n).length)) { hits = many.flatMap(called); several = true; }
+    if (!hits.length) return !last ? false : p.mine ? coachPostWhich(p, `I don’t see “${p.name}” in your check-ins.`) : coachPostWords({ ...p, words: p.words || p.said }, null);
+    const done = progressOnce(hits), kinds = [...new Map(hits.map((c) => [ruleActivityKey(c.rule), c])).values()];
+    if (done.length > 1 && !several) return coachAskWhich("Which one do you want to post?", done, p);
+    if (done.length) return coachPostLogged({ shown: done }, p);
+    if (kinds.length === 1 || several) return coachPostFirst(hits, p);
+    return coachAsk("Which one do you mean?", kinds.slice(0, 4).map((c) => ({ label: checkinName(c.rule), go: () => coachPostFirst(hits.filter((x) => ruleActivityKey(x.rule) === ruleActivityKey(c.rule)), p) })));
+  }
+  function coachPostWhich(p, say = "") {
+    const done = todaysProgress();
+    if (!done.length && p.words && !say) return coachPostWords(p, null);   // nothing to show, but you did say something
+    if (!done.length) { coachSayText(`${say} Nothing’s logged yet today. Tell me what you did, and I’ll log it first.`.trim()); return true; }
+    return done.length === 1 && !say ? coachPostLogged({ shown: done }, p) : coachAskWhich(`${say} Which one do you want to post?`.trim(), done, p);
+  }
+  function coachAskWhich(say, done, p) {
+    return coachAsk(say, done.slice(0, 4).map((x) => ({ label: x.label, go: () => coachPostLogged({ shown: [x] }, p) })).concat({ label: "My whole day", go: () => coachPostDay(p) }));
+  }
+  // Your words, or a blank post for someone. What you last logged comes along if they'd see it there.
+  function coachPostWords(p, log, photo) {
+    const shown = log ? coachShown(log).filter((s) => !p.to || p.friends || p.places.some((x) => s.in.includes(x.id))) : [], lack = coachNotThere(p);
+    if (shown.length && !lack) return coachPostLogged(log, p);
+    if (p.to && !lack) return coachOpenPost([], p, photo);
+    return coachAskWho(`${lack} Who should see it?`.trim(), state.communities.map((c) => c.id), (who) => coachOpenPost([], { ...p, ...who }, photo));
+  }
+  function coachPostDay(p) {
+    const named = p.places.filter((x) => !x.goal), one = named.length === 1 ? named[0] : null, done = todaysProgress(one?.id), lack = coachNotThere(p);
+    if (!done.length) { coachSayText(one ? `Nothing’s logged in ${one.name} yet today.` : "Nothing’s logged yet today. Tell me what you did, and I’ll log it first."); return true; }
+    if (lack) return coachAskWho(`${lack} Who should see your day?`, done.flatMap((x) => x.in), (who) => coachPostDay({ ...p, ...who }));
+    const day = dayToPost(one?.id), left = day ? day.left : [], feed = !!day && !day.out.feed;
+    if (!day || (p.to && !named.some((x) => left.includes(x.id)) && !(p.friends && feed))) {
+      const has = named.map((x) => x.name).concat(p.friends || !named.length ? isPrivateAccount() ? "your friends" : "everyone" : []), say = p.to ? someOf(has) : "everyone";
+      coachSayText(`${say[0].toUpperCase() + say.slice(1)} already ${has.length > 1 || say === "your friends" ? "have" : "has"} your day.`);
+      return true;
+    }
+    closeCoachPanel();
+    return postDay(one?.id, { ...p, places: named.map((x) => x.id) });
   }
 
   // ── Food photo → calorie/macro estimate ─────────────────────────────────────
@@ -16161,7 +16418,7 @@
         coachSayText(est.note || "I couldn't make out that photo — tell me what to log and I'll add it.");
         return;
       }
-      coach.estimate = Object.assign({ file: file, previewUrl: previewUrl }, est);
+      coach.estimate = Object.assign({ file: file, previewUrl: previewUrl, post: null }, est);
       coachRenderEstimateCard();
     } catch (e) {
       if (thinking) thinking.remove();
@@ -16232,10 +16489,11 @@
         : "None of your check-ins count calories or protein yet. Add one, then snap again.");
       return;
     }
+    const was = coachStands();
     confirmQuickLog(built);
     coachFinalizeEstimateCard();
     coach.estimate = null;
-    coachSay(`<p>✅ Logged ${escapeHtml(coachLoggedSummary(built))}.</p>`);
+    coachLogged(built, { was, post: est.post, photo: est.file });
   }
 
   function coachFinalizeEstimateCard() {
@@ -16260,9 +16518,11 @@
     if (answerAction) { coachAnswerAction(answerAction.dataset.coachAnswerAction); return; }
     const card = () => t.closest(".coach-nudge-card");
     const devLog = t.closest("[data-coach-devlog]");
-    if (devLog) { const p = devLog.dataset.coachDevlog.split("|"); coachDeviceLog(p[0], p[1], card(), { post: false }); return; }
-    const devPost = t.closest("[data-coach-devpost]");
-    if (devPost) { const p = devPost.dataset.coachDevpost.split("|"); coachDeviceLog(p[0], p[1], card(), { post: true }); return; }
+    if (devLog) { const p = devLog.dataset.coachDevlog.split("|"); coachDeviceLog(p[0], p[1], card(), devLog.dataset.post ? coach.devicePost : null); return; }
+    const post = t.closest("[data-coach-post]");
+    if (post) { coachPostLogged(coach.logs[Number(post.dataset.coachPost)], ANY_POST); return; }
+    const choice = t.closest("[data-coach-choice]");
+    if (choice) { if (choice.dataset.coachChoice) coach.asking.choices[Number(choice.dataset.coachChoice)].go(); else coachFinalizeCard(coach.asking.card); return; }
     const devDismiss = t.closest("[data-coach-devdismiss]");
     if (devDismiss) { const p = devDismiss.dataset.coachDevdismiss.split("|"); coachDeviceDismiss(p[0], p[1], card()); return; }
     const devTrack = t.closest("[data-coach-track]");
@@ -16286,8 +16546,7 @@
     if (t.closest("[data-coach-behinddismiss]")) { coachBehindDismiss(card()); return; }
     if (t.closest("[data-coach-softdismiss]")) { coachSoftDismiss(card()); return; }
     if (t.closest("[data-coach-cancel]")) { coachCancelDraft(); return; }
-    if (t.closest("[data-coach-log-post]")) { coachConfirmLog(true); return; }
-    if (t.closest("[data-coach-log]")) { coachConfirmLog(false); return; }
+    if (t.closest("[data-coach-log]")) { coachConfirmLog(); return; }
     const draftRow = (el) => coach.draft?.find((row) => row._id === el.closest("[data-coach-row]").dataset.coachRow);
     const place = t.closest("[data-coach-place]");
     if (place) {
